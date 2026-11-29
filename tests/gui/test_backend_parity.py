@@ -80,7 +80,7 @@ def test_closing_a_qt_window_closes_the_center_too(qtbot):
     canvas = build_canvas_widget(viewer, _RANGES)
     window = render_qt(Layout(center=canvas, left_dock=AppearanceControls()), viewer)
 
-    dims_id = canvas.dims_control._id
+    dims_id = canvas.dims_control.widget_id
     assert dims_id in _subscribed_owners(viewer.controller), "sanity: it subscribed"
 
     window.close()

@@ -94,7 +94,7 @@ class AnywidgetTrailControls(VisualIdGroup, anywidget.AnyWidget):
             text={"labels": dict(TRAIL_LABELS), "tooltips": dict(TRAIL_TOOLTIPS)},
             **kwargs,
         )
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._init_visual_ids(visual_id)
         self._windows = windows
         self._enabled = enabled
@@ -134,7 +134,7 @@ class AnywidgetTrailControls(VisualIdGroup, anywidget.AnyWidget):
     # ── model -> widget ──────────────────────────────────────────────────────
 
     def _on_trail_changed(self, event: TrailChangedEvent) -> None:
-        if event.source_id == self._id:
+        if event.source_id == self.widget_id:
             return  # echo from our own change; ignore
         for axis in self._windows:
             window = event.trail.get(axis)
@@ -179,7 +179,7 @@ class AnywidgetTrailControls(VisualIdGroup, anywidget.AnyWidget):
             # object it adopts, so visuals must never share one.
             self.changed.emit(
                 TrailUpdateEvent(
-                    source_id=self._id,
+                    source_id=self.widget_id,
                     visual_id=visual_id,
                     axis=axis,
                     config=None if window is None else window.model_copy(),

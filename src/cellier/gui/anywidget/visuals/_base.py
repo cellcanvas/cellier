@@ -84,7 +84,7 @@ class AnywidgetAppearanceField(anywidget.AnyWidget):
         value = self._default_value if initial_value is None else initial_value
         super().__init__(value=self._coerce(value), label=self._label, **kwargs)
 
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._visual_ids = normalize_visual_ids(visual_id)
         self._spec = self._make_spec()
         self._applying = False
@@ -145,7 +145,7 @@ class AnywidgetAppearanceField(anywidget.AnyWidget):
     # ── model -> widget ──────────────────────────────────────────────────────
 
     def _on_inbound_event(self, event) -> None:
-        if event.source_id == self._id:
+        if event.source_id == self.widget_id:
             return  # echo from our own change; ignore
         value = self._spec.inbound_value(event)
         if value is NO_MATCH:
@@ -170,7 +170,9 @@ class AnywidgetAppearanceField(anywidget.AnyWidget):
     def _emit(self, value: Any) -> None:
         """Emit one update event per driven target, built by the spec."""
         for target_id in self._visual_ids:
-            self.changed.emit(self._spec.outbound_event(self._id, target_id, value))
+            self.changed.emit(
+                self._spec.outbound_event(self.widget_id, target_id, value)
+            )
 
     # ── Subclass seam ────────────────────────────────────────────────────────
 

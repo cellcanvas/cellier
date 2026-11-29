@@ -416,7 +416,7 @@ class QtRenderPlanesControls(VisualIdGroup):
 
         from cellier.gui.qt.visuals._chrome import titled_group
 
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._init_visual_ids(visual_id)
 
         self._content = QWidget(parent)
@@ -457,7 +457,7 @@ class QtRenderPlanesControls(VisualIdGroup):
             axis_ids,
             axis_names,
             planes,
-            self._id,
+            self.widget_id,
             self.changed.emit,
             self._show,
             displayed_axes=displayed_axes,

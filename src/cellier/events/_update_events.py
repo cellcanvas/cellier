@@ -1,9 +1,10 @@
-"""Incoming update event NamedTuples for the IncomingEventBus.
+"""Requests to change the model, sent to ``CellierController.incoming_events``.
 
-GUI widgets (and other callers) emit these onto ``CellierController.incoming_events``
-to request model mutations.  The controller subscribes handler methods that
-dispatch each event to the corresponding ``update_*`` method, threading
-``source_id`` end-to-end so that echo filtering works on the outgoing bus.
+Widgets emit these on their ``changed`` signal, which
+``CellierController.connect_widget`` connects to ``incoming_events.emit``.
+The controller hands each one to the matching ``update_*`` or ``set_*``
+method, keeping ``source_id``, so the changed event that follows carries the
+sender's id.
 """
 
 from __future__ import annotations
@@ -16,19 +17,29 @@ if TYPE_CHECKING:
 
 
 class AppearanceUpdateEvent(NamedTuple):
-    """Request to set one appearance field on a visual.
+    """Request to set one field on a visual's ``appearance``.
 
-    Fields
-    ------
-    source_id :
-        Caller's UUID.  Stamped on the outgoing ``AppearanceChangedEvent``
-        so the caller can echo-filter on ``on_appearance_changed``.
-    visual_id :
-        Target visual.
-    field :
-        Attribute name on the appearance model, e.g. ``"clim"``.
-    value :
-        New value for the field.
+    Handled by `CellierController.update_appearance_field`, which emits
+    ``AppearanceChangedEvent`` (``VisualVisibilityChangedEvent`` for
+    ``visible``).  An image visual's appearance is per channel: use
+    ``SingleAppearanceUpdateEvent`` or ``ChannelAppearanceUpdateEvent``
+    for it.  Setting ``render_mode`` to ``"plane"`` through this request
+    also gives a visual with no render plane a centred one, so a control
+    that picks the mode never blanks the visual; assigning the mode in
+    code does not.
+
+    Attributes
+    ----------
+    source_id : UUID
+        The id of whoever makes the request: a widget passes its
+        ``widget_id``.  The changed event the request causes carries it, so
+        the sender can recognise its own edit and ignore it.
+    visual_id : UUID
+        The visual to change.
+    field : str
+        The appearance field, e.g. ``"opacity"``.
+    value : Any
+        The new value.
     """
 
     source_id: UUID
@@ -38,35 +49,40 @@ class AppearanceUpdateEvent(NamedTuple):
 
 
 class DimsUpdateEvent(NamedTuple):
-    """Request to update slice positions and/or displayed axes for a scene.
+    """Request to move slice positions, change thickness or switch displayed axes.
 
-    Set whichever fields you want to change; leave the others as ``None``.
-    ``slice_indices`` is **merged** into the scene's positions, so it names
-    only the axes that moved.  Every axis keeps a position whatever is
-    displayed, so a 2D/3D switch sends ``displayed_axes`` alone.
+    Set the fields you want to change and leave the others ``None``.
+    ``slice_indices`` and ``thickness`` are **merged** into the scene's, so
+    they name only the axes that changed.  Every axis keeps a position
+    whatever is displayed, so a 2D/3D switch sends ``displayed_axes`` alone.
+    Handled by `CellierController.update_slice_indices`,
+    `CellierController.update_thickness` and
+    `CellierController.update_displayed_axes`; each emits
+    ``DimsChangedEvent``.
 
-    Fields
-    ------
-    source_id :
-        Caller's UUID.  Stamped on the outgoing ``DimsChangedEvent``.
-    scene_id :
-        Target scene.
-    slice_indices :
-        Mapping of axis index -> world slice position for the axes that
-        moved, or ``None`` to leave every position unchanged.
-    displayed_axes :
-        Tuple of axis indices to display, or ``None`` to leave the
-        current displayed axes unchanged.
-    interactive :
-        Whether the slice-position or thickness change is a tick of a drag
-        (a slider being moved, a thickness box stepped).  GUI sliders and
-        thickness steps pass ``True``; the default is a jump, which plans
-        in full at once.
-    thickness :
-        Mapping of axis index -> half-thickness in world units for the axes
+    Attributes
+    ----------
+    source_id : UUID
+        The id of whoever makes the request: a widget passes its
+        ``widget_id``.  The changed event the request causes carries it, so
+        the sender can recognise its own edit and ignore it.
+    scene_id : UUID
+        The scene to change.
+    slice_indices : dict[int, float] or None
+        World axis index to world position, for the axes that moved, or
+        ``None`` to leave every position unchanged.
+    displayed_axes : tuple[int, ...] or None
+        The world axis indices to display, or ``None`` to leave them
+        unchanged.
+    interactive : bool
+        Whether the position or thickness change is a tick of a drag (a
+        slider being moved, a thickness box stepped).  GUI sliders and
+        thickness steps pass ``True``.  The default, ``False``, is a jump,
+        which loads in full at once.
+    thickness : dict[int, float] or None
+        World axis index to half-thickness in world units, for the axes
         whose thickness changed, or ``None`` to leave every thickness
-        unchanged.  **Merged** into the scene's thickness, like
-        ``slice_indices``.
+        unchanged.
     """
 
     source_id: UUID
@@ -78,20 +94,27 @@ class DimsUpdateEvent(NamedTuple):
 
 
 class DimsInteractionUpdateEvent(NamedTuple):
-    """Request to open or close a dims interaction scope on a scene.
+    """Request to begin or end a dims interaction on a scene.
 
     A slider sends ``"begin"`` when it is pressed and ``"end"`` when it is
-    released, so a scrub ends on release instead of waiting for stillness.
-    The press may arrive after the first tick; nothing depends on the order.
+    released, so a scrub ends on release instead of waiting for the
+    sliders to settle.  The press may arrive after the first tick; nothing
+    depends on the order.  Handled by
+    `CellierController.begin_dims_interaction` and
+    `CellierController.end_dims_interaction`, which emit
+    ``DimsInteractionEvent``.
 
-    Fields
-    ------
-    source_id :
-        Caller's UUID.  One scope is counted per source.
-    scene_id :
-        Target scene.
-    phase :
-        ``"begin"`` or ``"end"``.
+    Attributes
+    ----------
+    source_id : UUID
+        The id of whoever makes the request: a widget passes its
+        ``widget_id``.  The changed event the request causes carries it, so
+        the sender can recognise its own edit and ignore it.
+        One interaction is counted per sender.
+    scene_id : UUID
+        The scene being scrubbed.
+    phase : "begin" or "end"
+        Whether the interaction starts or ends.
     """
 
     source_id: UUID
@@ -102,18 +125,22 @@ class DimsInteractionUpdateEvent(NamedTuple):
 class SliderOverrideUpdateEvent(NamedTuple):
     """Request to force a world axis's slider shown or hidden, or clear that.
 
-    Fields
-    ------
-    source_id :
-        Caller's UUID.  Stamped on the outgoing ``SliderAxesChangedEvent``
-        when the effective slider axes change.
-    scene_id :
-        Target scene.
-    axis :
-        World axis index.
-    value :
-        ``True`` force-shows, ``False`` force-hides, ``None`` returns the
-        axis to automatic.
+    Handled by `CellierController.set_slider_override`, which emits
+    ``SliderAxesChangedEvent`` when the axes with sliders change.
+
+    Attributes
+    ----------
+    source_id : UUID
+        The id of whoever makes the request: a widget passes its
+        ``widget_id``.  The changed event the request causes carries it, so
+        the sender can recognise its own edit and ignore it.
+    scene_id : UUID
+        The scene to change.
+    axis : int
+        The world axis index.
+    value : bool or None
+        ``True`` shows the axis's slider, ``False`` hides it, ``None``
+        returns the axis to automatic.
     """
 
     source_id: UUID
@@ -125,16 +152,21 @@ class SliderOverrideUpdateEvent(NamedTuple):
 class MeshSectionUpdateEvent(NamedTuple):
     """Request to set one field of a mesh visual's ``section`` config.
 
-    Fields
-    ------
-    source_id :
-        Caller's UUID.  Stamped on the outgoing ``MeshSectionChangedEvent``.
-    visual_id :
-        Target mesh visual.
-    field :
-        Attribute name on ``MeshSectionConfig``, e.g. ``"outline"``.
-    value :
-        New value for the field.
+    Handled by `CellierController.update_section_field`, which emits
+    ``MeshSectionChangedEvent``.
+
+    Attributes
+    ----------
+    source_id : UUID
+        The id of whoever makes the request: a widget passes its
+        ``widget_id``.  The changed event the request causes carries it, so
+        the sender can recognise its own edit and ignore it.
+    visual_id : UUID
+        The mesh visual to change.
+    field : str
+        A ``MeshSectionConfig`` field, e.g. ``"outline"``.
+    value : Any
+        The new value.
     """
 
     source_id: UUID
@@ -144,18 +176,23 @@ class MeshSectionUpdateEvent(NamedTuple):
 
 
 class AABBUpdateEvent(NamedTuple):
-    """Request to set one AABB parameter field on a visual.
+    """Request to set one field of a visual's bounding box (``aabb``).
 
-    Fields
-    ------
-    source_id :
-        Caller's UUID.  Stamped on the outgoing ``AABBChangedEvent``.
-    visual_id :
-        Target visual.
-    field :
-        Attribute name on the AABB model, e.g. ``"enabled"``.
-    value :
-        New value for the field.
+    Handled by `CellierController.update_aabb_field`, which emits
+    ``AABBChangedEvent``.
+
+    Attributes
+    ----------
+    source_id : UUID
+        The id of whoever makes the request: a widget passes its
+        ``widget_id``.  The changed event the request causes carries it, so
+        the sender can recognise its own edit and ignore it.
+    visual_id : UUID
+        The visual to change.
+    field : str
+        An ``AABBParams`` field, e.g. ``"enabled"``.
+    value : Any
+        The new value.
     """
 
     source_id: UUID
@@ -165,22 +202,25 @@ class AABBUpdateEvent(NamedTuple):
 
 
 class OverlayUpdateEvent(NamedTuple):
-    """Request to set one field on an overlay model.
+    """Request to set one field on a canvas or scene overlay.
 
-    Serves both overlay categories: the controller finds the overlay by id,
-    whichever canvas or scene holds it.
+    The controller finds the overlay by id, whichever canvas or scene holds
+    it.  Handled by `CellierController.update_overlay_field`, which emits
+    ``OverlayChangedEvent``.
 
-    Fields
-    ------
-    source_id :
-        Caller's UUID.  Stamped on the outgoing ``OverlayChangedEvent``.
-    overlay_id :
-        Target overlay.
-    field :
+    Attributes
+    ----------
+    source_id : UUID
+        The id of whoever makes the request: a widget passes its
+        ``widget_id``.  The changed event the request causes carries it, so
+        the sender can recognise its own edit and ignore it.
+    overlay_id : UUID
+        The overlay to change.
+    field : str
         Dotted path on the overlay model, e.g. ``"visible"`` or
         ``"appearance.color"``.
-    value :
-        New value for the field.
+    value : Any
+        The new value.
     """
 
     source_id: UUID
@@ -190,21 +230,28 @@ class OverlayUpdateEvent(NamedTuple):
 
 
 class ChannelAppearanceUpdateEvent(NamedTuple):
-    """Request to set one appearance field on one channel of an image visual.
+    """Request to set one field on one channel of an image visual.
 
-    Fields
-    ------
-    source_id :
-        Caller's UUID.  Stamped on the outgoing ``ChannelAppearanceChangedEvent``
-        so the caller can echo-filter on its own subscription.
-    visual_id :
-        Target visual.
-    channel_index :
-        Index into ``visual.channels`` selecting the ``ChannelAppearance``.
-    field :
-        Attribute name on the channel appearance model, e.g. ``"clim"``.
-    value :
-        New value for the field.
+    Handled by `CellierController.update_channel_appearance_field`, which
+    emits ``ChannelAppearanceChangedEvent``.  ``render_mode`` is shared by
+    all channels, so setting it on one sets it on every channel.  Setting
+    it to ``"plane"`` through this request also gives a visual with no
+    render plane a centred one, as for ``AppearanceUpdateEvent``.
+
+    Attributes
+    ----------
+    source_id : UUID
+        The id of whoever makes the request: a widget passes its
+        ``widget_id``.  The changed event the request causes carries it, so
+        the sender can recognise its own edit and ignore it.
+    visual_id : UUID
+        The image visual to change.
+    channel_index : int
+        The key of the channel in ``visual.channels``.
+    field : str
+        The channel appearance field, e.g. ``"clim"``.
+    value : Any
+        The new value.
     """
 
     source_id: UUID
@@ -215,18 +262,25 @@ class ChannelAppearanceUpdateEvent(NamedTuple):
 
 
 class SingleAppearanceUpdateEvent(NamedTuple):
-    """Request to set one field on an image visual's single-mode appearance.
+    """Request to set one field on an image visual's single-channel appearance.
 
-    Fields
-    ------
-    source_id :
-        Caller's UUID.  Stamped on the outgoing ``SingleAppearanceChangedEvent``.
-    visual_id :
-        Target image visual.
-    field :
-        Attribute name on ``visual.single``, e.g. ``"clim"``.
-    value :
-        New value for the field.
+    Handled by `CellierController.update_single_appearance_field`, which
+    emits ``SingleAppearanceChangedEvent``.  Setting ``render_mode`` to
+    ``"plane"`` through this request also gives a visual with no render
+    plane a centred one, as for ``AppearanceUpdateEvent``.
+
+    Attributes
+    ----------
+    source_id : UUID
+        The id of whoever makes the request: a widget passes its
+        ``widget_id``.  The changed event the request causes carries it, so
+        the sender can recognise its own edit and ignore it.
+    visual_id : UUID
+        The image visual to change.
+    field : str
+        A field of ``visual.single``, e.g. ``"clim"``.
+    value : Any
+        The new value.
     """
 
     source_id: UUID
@@ -238,13 +292,18 @@ class SingleAppearanceUpdateEvent(NamedTuple):
 class ImageCompositeUpdateEvent(NamedTuple):
     """Request to switch an image visual between single and composite mode.
 
-    Fields
-    ------
-    source_id :
-        Caller's UUID.  Stamped on the outgoing ``ImageCompositeChangedEvent``.
-    visual_id :
-        Target image visual.
-    composite :
+    Handled by `CellierController.set_image_composite`, which emits
+    ``ImageCompositeChangedEvent``.
+
+    Attributes
+    ----------
+    source_id : UUID
+        The id of whoever makes the request: a widget passes its
+        ``widget_id``.  The changed event the request causes carries it, so
+        the sender can recognise its own edit and ignore it.
+    visual_id : UUID
+        The image visual to change.
+    composite : bool
         ``True`` for composite mode, ``False`` for single mode.
     """
 
@@ -254,19 +313,23 @@ class ImageCompositeUpdateEvent(NamedTuple):
 
 
 class BackgroundUpdateEvent(NamedTuple):
-    """Request to set one field on a scene's background appearance.
+    """Request to set one field on a scene's background.
 
-    Fields
-    ------
-    source_id :
-        Caller's UUID.  Stamped on the outgoing ``BackgroundChangedEvent``
-        so the caller can echo-filter on its own subscription.
-    scene_id :
-        Target scene.
-    field :
-        Attribute name on the background model, e.g. ``"top_color"``.
-    value :
-        New value for the field.
+    Handled by `CellierController.update_background_field`, which emits
+    ``BackgroundChangedEvent``.
+
+    Attributes
+    ----------
+    source_id : UUID
+        The id of whoever makes the request: a widget passes its
+        ``widget_id``.  The changed event the request causes carries it, so
+        the sender can recognise its own edit and ignore it.
+    scene_id : UUID
+        The scene to change.
+    field : str
+        A ``BackgroundAppearance`` field, e.g. ``"top_color"``.
+    value : Any
+        The new value.
     """
 
     source_id: UUID
@@ -276,24 +339,28 @@ class BackgroundUpdateEvent(NamedTuple):
 
 
 class RenderConfigUpdateEvent(NamedTuple):
-    """Request to set one field on a section of the render configuration.
+    """Request to set one field of a section of the render configuration.
 
-    Fields
-    ------
-    source_id :
-        Caller's UUID.  Stamped on the outgoing ``RenderConfigChangedEvent``
-        so the caller can echo-filter on its own subscription.
-    section :
-        Which configuration section to write: ``"outline"``, ``"ambient_occlusion"`` or
+    Handled by `CellierController.update_render_config_field`, which
+    emits ``RenderConfigChangedEvent``.  The controller decides whether
+    the change is a uniform write or a shader recompile, so a widget never
+    has to know which.
+
+    Attributes
+    ----------
+    source_id : UUID
+        The id of whoever makes the request: a widget passes its
+        ``widget_id``.  The changed event the request causes carries it, so
+        the sender can recognise its own edit and ignore it.
+    section : str
+        The section to change: ``"outline"``, ``"ambient_occlusion"`` or
         ``"temporal"``.
-    field :
-        Dotted attribute path within the section, e.g. ``"power"`` or
-        ``"selection.inward_thickness"``.  The path is dotted because
-        ``OutlineConfig`` nests two layer models; the controller resolves it
-        and decides whether the write is a uniform or a shader recompile, so
-        a widget never has to know which.
-    value :
-        New value for the field.
+    field : str
+        Dotted path within the section, e.g. ``"power"`` or
+        ``"selection.inward_thickness"`` (``OutlineConfig`` nests two layer
+        models).
+    value : Any
+        The new value.
     """
 
     source_id: UUID
@@ -303,20 +370,24 @@ class RenderConfigUpdateEvent(NamedTuple):
 
 
 class VisualRenderUpdateEvent(NamedTuple):
-    """Request to set one screen-space render field on a visual.
+    """Request to set one screen-space render setting of a visual.
 
-    Fields
-    ------
-    source_id :
-        Caller's UUID.  Stamped on the outgoing ``VisualRenderChangedEvent``
-        so the caller can echo-filter on its own subscription.
-    visual_id :
-        Target visual.
-    field :
-        One of ``VISUAL_RENDER_FIELDS``, such as ``"outline.slot"``,
-        ``"ambient_occlusion"`` or ``"outline_depth_range"``.
-    value :
-        New value for the field.
+    Handled by `CellierController.update_visual_render_field`, which
+    emits ``VisualRenderChangedEvent`` and lists the fields it accepts.
+
+    Attributes
+    ----------
+    source_id : UUID
+        The id of whoever makes the request: a widget passes its
+        ``widget_id``.  The changed event the request causes carries it, so
+        the sender can recognise its own edit and ignore it.
+    visual_id : UUID
+        The visual to change.
+    field : str
+        The setting, such as ``"outline.slot"``, ``"ambient_occlusion"``
+        or ``"outline_depth_range"``.
+    value : Any
+        The new value.
     """
 
     source_id: UUID
@@ -326,24 +397,27 @@ class VisualRenderUpdateEvent(NamedTuple):
 
 
 class LoadingConfigUpdateEvent(NamedTuple):
-    """Request to set one ``ProgressiveLoadingConfig`` field on a visual.
+    """Request to set one ``ProgressiveLoadingConfig`` field of a visual.
 
     Only multiscale image and labels visuals load progressively
-    (``render_config.loading``).  The controller merges the field into the
-    visual's current config and validates the result, so an invalid
-    value (``backstop_level=0``) raises rather than being corrected.
+    (``render_config.loading``).  Handled by
+    `CellierController.set_loading_config`, which merges the field into the
+    visual's config, validates the result and emits
+    ``LoadingConfigChangedEvent``.  An invalid value
+    (``backstop_level=0``) raises rather than being corrected.
 
-    Fields
-    ------
-    source_id :
-        Caller's UUID.  Stamped on the outgoing ``LoadingConfigChangedEvent``
-        so the caller can echo-filter on its own subscription.
-    visual_id :
-        Target visual.
-    field :
-        A ``ProgressiveLoadingConfig`` field name, e.g. ``"backstop_level"``.
-    value :
-        New value for the field.
+    Attributes
+    ----------
+    source_id : UUID
+        The id of whoever makes the request: a widget passes its
+        ``widget_id``.  The changed event the request causes carries it, so
+        the sender can recognise its own edit and ignore it.
+    visual_id : UUID
+        The visual to change.
+    field : str
+        A ``ProgressiveLoadingConfig`` field, e.g. ``"backstop_level"``.
+    value : Any
+        The new value.
     """
 
     source_id: UUID
@@ -353,24 +427,26 @@ class LoadingConfigUpdateEvent(NamedTuple):
 
 
 class LodConfigUpdateEvent(NamedTuple):
-    """Request to set one ``GeometryLodConfig`` field on a visual.
+    """Request to set one ``GeometryLodConfig`` field of a visual.
 
     Only a multiscale mesh has a level-of-detail config (``visual.lod``).
-    The controller merges the field into the visual's current config and
-    validates the result.  ``coarse_level`` is fixed when the visual is
-    added, so a request to change it raises.
+    Handled by `CellierController.set_lod_config`, which merges the field
+    into the visual's config, validates the result and emits
+    ``LodConfigChangedEvent``.  ``coarse_level`` is fixed when the visual
+    is added, so a request to change it raises.
 
-    Fields
-    ------
-    source_id :
-        Caller's UUID.  Stamped on the outgoing ``LodConfigChangedEvent``
-        so the caller can echo-filter on its own subscription.
-    visual_id :
-        Target visual.
-    field :
-        A ``GeometryLodConfig`` field name, e.g. ``"camera_motion"``.
-    value :
-        New value for the field.
+    Attributes
+    ----------
+    source_id : UUID
+        The id of whoever makes the request: a widget passes its
+        ``widget_id``.  The changed event the request causes carries it, so
+        the sender can recognise its own edit and ignore it.
+    visual_id : UUID
+        The visual to change.
+    field : str
+        A ``GeometryLodConfig`` field, e.g. ``"camera_motion"``.
+    value : Any
+        The new value.
     """
 
     source_id: UUID
@@ -382,18 +458,20 @@ class LodConfigUpdateEvent(NamedTuple):
 class ClippingPlanesUpdateEvent(NamedTuple):
     """Request to replace a visual's clipping planes.
 
-    Fields
-    ------
-    source_id :
-        Caller's UUID.  Stamped on the outgoing
-        ``ClippingPlanesChangedEvent`` so the caller can echo-filter on its
-        own subscription.
-    visual_id :
-        Target visual.
-    clipping_planes :
-        The complete new tuple of ``ClippingPlane``.  The whole tuple
-        rather than one plane, so adding, removing, moving and toggling are
-        one kind of request.
+    Handled by `CellierController.set_clipping_planes`, which emits
+    ``ClippingPlanesChangedEvent``.
+
+    Attributes
+    ----------
+    source_id : UUID
+        The id of whoever makes the request: a widget passes its
+        ``widget_id``.  The changed event the request causes carries it, so
+        the sender can recognise its own edit and ignore it.
+    visual_id : UUID
+        The visual to change.
+    clipping_planes : tuple[ClippingPlane, ...]
+        The complete new tuple, not one plane, so adding, removing, moving
+        and toggling are one kind of request.
     """
 
     source_id: UUID
@@ -404,17 +482,20 @@ class ClippingPlanesUpdateEvent(NamedTuple):
 class RenderPlanesUpdateEvent(NamedTuple):
     """Request to replace a visual's render planes.
 
-    Fields
-    ------
-    source_id :
-        Caller's UUID.  Stamped on the outgoing ``RenderPlanesChangedEvent``
-        so the caller can echo-filter on its own subscription.
-    visual_id :
-        Target visual: an image or labels visual.
-    render_planes :
-        The complete new tuple of ``RenderPlane``.  The whole tuple rather
-        than one plane, so adding, removing, moving and toggling are one
-        kind of request.
+    Handled by `CellierController.set_render_planes`, which emits
+    ``RenderPlanesChangedEvent``.
+
+    Attributes
+    ----------
+    source_id : UUID
+        The id of whoever makes the request: a widget passes its
+        ``widget_id``.  The changed event the request causes carries it, so
+        the sender can recognise its own edit and ignore it.
+    visual_id : UUID
+        The image or labels visual to change.
+    render_planes : tuple[RenderPlane, ...]
+        The complete new tuple, not one plane, so adding, removing, moving
+        and toggling are one kind of request.
     """
 
     source_id: UUID
@@ -425,22 +506,30 @@ class RenderPlanesUpdateEvent(NamedTuple):
 class PlaneGizmoUpdateEvent(NamedTuple):
     """Request to put a canvas's plane gizmo on a plane, or close it.
 
-    Fields
-    ------
-    source_id :
-        Caller's UUID.  Stamped on the outgoing ``PlaneGizmoChangedEvent``.
-    visual_id :
+    Handled by `CellierController.add_clipping_plane_gizmo`,
+    `CellierController.add_render_plane_gizmo` and
+    `CellierController.remove_plane_gizmo`, which emit
+    ``PlaneGizmoChangedEvent``.
+
+    Attributes
+    ----------
+    source_id : UUID
+        The id of whoever makes the request: a widget passes its
+        ``widget_id``.  The changed event the request causes carries it, so
+        the sender can recognise its own edit and ignore it.
+    visual_id : UUID
         The visual the plane belongs to.
-    plane_id :
+    plane_id : UUID
         The ``id`` of the ``ClippingPlane`` or ``RenderPlane``.
-    canvas_id :
+    canvas_id : UUID
         The 3D canvas to draw the gizmo in.
-    kind :
+    kind : str
         ``"clipping"`` or ``"render"``: which of the visual's tuples the
-        plane is in.
-    enabled :
-        ``True`` opens a gizmo on the plane, replacing the canvas's current
-        one.  ``False`` closes the canvas's gizmo if it is on this plane.
+        plane is in.  Anything else raises ``ValueError``.
+    enabled : bool
+        ``True`` (default) opens a gizmo on the plane, replacing the
+        canvas's current one.  ``False`` closes the canvas's gizmo if it is
+        on this plane, and does nothing otherwise.
     """
 
     source_id: UUID
@@ -454,20 +543,25 @@ class PlaneGizmoUpdateEvent(NamedTuple):
 class TrailUpdateEvent(NamedTuple):
     """Request to set or clear the trail window on one axis of a graph visual.
 
-    Fields
-    ------
-    source_id :
-        Caller's UUID.  Stamped on the outgoing ``TrailChangedEvent`` so the
-        caller can echo-filter on its own subscription.
-    visual_id :
-        Target graph visual.
-    axis :
-        The data-axis index ``GraphVisual.trail`` keys the window by.
-    config :
+    Handled by `CellierController.update_visual_trail`, which emits
+    ``TrailChangedEvent``.
+
+    Attributes
+    ----------
+    source_id : UUID
+        The id of whoever makes the request: a widget passes its
+        ``widget_id``.  The changed event the request causes carries it, so
+        the sender can recognise its own edit and ignore it.
+    visual_id : UUID
+        The graph visual to change.
+    axis : int
+        The data axis index that ``GraphVisual.trail`` keys the window by.
+    config : TrailConfig or None
         The complete ``TrailConfig`` for *axis*, or ``None`` to remove the
         window on that axis.  A whole config rather than one field, so one
-        event can both switch a window on and say what it looks like.  Pass a
-        config no other visual holds: the controller may adopt the object.
+        request can both switch a window on and say what it looks like.
+        Pass a config no other visual holds: the controller may adopt the
+        object.
     """
 
     source_id: UUID
@@ -481,6 +575,7 @@ CellierUpdateEventTypes = (
     | DimsUpdateEvent
     | DimsInteractionUpdateEvent
     | SliderOverrideUpdateEvent
+    | MeshSectionUpdateEvent
     | AABBUpdateEvent
     | OverlayUpdateEvent
     | ChannelAppearanceUpdateEvent
@@ -499,25 +594,27 @@ CellierUpdateEventTypes = (
 
 
 class SubscriptionSpec(NamedTuple):
-    """One inbound event subscription declared by a cellier widget.
+    """One changed event a widget wants to receive.
 
-    Pass a list of these to ``CellierController.connect_widget`` so that the
-    controller wires the widget's *handler* to the outgoing ``EventBus``
-    without the widget ever holding a controller reference.
+    A widget returns a list of these from ``subscription_specs()``, and
+    `CellierController.connect_widget` subscribes each *handler* with the
+    widget's ``widget_id`` as its owner, so the widget never holds the
+    controller.
 
-    Fields
-    ------
-    event_type :
-        The event class to subscribe to, e.g. ``AppearanceChangedEvent``.
-    handler :
-        Callable receiving the event.  Typically a bound method on the widget,
-        e.g. ``my_widget._on_visual_changed``.
-    entity_id :
-        Optional UUID to scope the subscription to a specific visual, scene,
-        or canvas.  ``None`` subscribes to all entities for that event type.
-    weak :
-        If ``True``, hold only a weak reference to *handler*.  Cannot be used
-        with lambdas.  Default is ``False``.
+    Attributes
+    ----------
+    event_type : type
+        The event class, e.g. ``AppearanceChangedEvent``.  Any event that
+        `CellierController.subscribe` accepts.
+    handler : Callable[..., None]
+        Called with each event, usually a method of the widget.
+    entity_id : UUID or None
+        Receive only the events of this visual, scene, canvas or overlay
+        (the event's routing key).  ``None`` (default) receives them all.
+    weak : bool
+        If ``True``, hold only a weak reference to *handler*, so the
+        subscription does not keep the widget alive.  Not for lambdas.
+        Default ``False``.
     """
 
     event_type: type

@@ -35,7 +35,7 @@ def test_trait_edit_emits_update_event():
 
     assert len(emitted) == 1
     event = emitted[0]
-    assert event.source_id == widget._id
+    assert event.source_id == widget.widget_id
     assert event.visual_id == visual_id
     assert event.field == "line_width"
     assert event.value == pytest.approx(6.5)
@@ -76,7 +76,7 @@ def test_inbound_echo_filtered_by_source_id():
 
     widget._on_aabb_changed(
         AABBChangedEvent(
-            source_id=widget._id,  # our own echo -> ignored
+            source_id=widget.widget_id,  # our own echo -> ignored
             visual_id=visual_id,
             field_name="color",
             new_value="#00ff00",

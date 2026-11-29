@@ -131,7 +131,7 @@ class QtImageControls(VisualIdGroup):
 
         from cellier.gui.qt.visuals._chrome import titled_group
 
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._init_visual_ids(visual_id)
         self._values = values
         self._fields = set(values["fields"])
@@ -493,7 +493,9 @@ class QtImageControls(VisualIdGroup):
             self._set_render_mode(page, channel, value)
         for visual_id in self._visual_ids:
             self.changed.emit(
-                image_update_event(self._id, visual_id, page, field, value, channel)
+                image_update_event(
+                    self.widget_id, visual_id, page, field, value, channel
+                )
             )
 
     def _on_composite_toggled(self, checked: bool) -> None:
@@ -503,7 +505,7 @@ class QtImageControls(VisualIdGroup):
         try:
             for visual_id in self._visual_ids:
                 self.changed.emit(
-                    ImageCompositeUpdateEvent(self._id, visual_id, checked)
+                    ImageCompositeUpdateEvent(self.widget_id, visual_id, checked)
                 )
         except Exception:
             self._set_composite(not checked)
@@ -551,7 +553,7 @@ class QtImageControls(VisualIdGroup):
             )
 
     def _on_event(self, event) -> None:
-        if event.source_id == self._id:
+        if event.source_id == self.widget_id:
             return
         target = inbound_target(event)
         if target is None:

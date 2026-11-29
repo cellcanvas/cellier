@@ -73,7 +73,7 @@ class QtRenderConfigPanel:
         from qtpy.QtCore import Qt
         from qtpy.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
 
-        self._id = uuid4()
+        self.widget_id = uuid4()
         # Reads ``{slot: visual count}``.  Derived state, like the effective
         # occlusion radius, so it is a callable rather than a value.
         self._slot_usage = slot_usage
@@ -158,7 +158,7 @@ class QtRenderConfigPanel:
     def _emit(self, field: str, value: Any) -> None:
         self.changed.emit(
             RenderConfigUpdateEvent(
-                source_id=self._id,
+                source_id=self.widget_id,
                 section=self.section,
                 field=field,
                 value=value,
@@ -176,7 +176,7 @@ class QtRenderConfigPanel:
     # ------------------------------------------------------------------
 
     def _on_render_config_changed(self, event: RenderConfigChangedEvent) -> None:
-        if event.source_id == self._id:
+        if event.source_id == self.widget_id:
             return  # echo from our own change; ignore
         if event.section != self.section:
             return  # another panel's section

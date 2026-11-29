@@ -69,10 +69,10 @@ class AnywidgetLodConfigControls(VisualIdGroup, anywidget.AnyWidget):
         super().__init__(
             fields=[field._asdict() for field in lod_config_fields()], **kwargs
         )
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._init_visual_ids(visual_id)
         self._editor = LodConfigEditor(
-            self._visual_ids, lod, self._id, self.changed.emit, self._show
+            self._visual_ids, lod, self.widget_id, self.changed.emit, self._show
         )
         self._show(dict(lod), "")
         self.observe(self._on_edit, names="edit")

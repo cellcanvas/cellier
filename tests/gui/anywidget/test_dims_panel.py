@@ -82,7 +82,7 @@ def test_slice_indices_edit_emits_update_event():
 
     assert len(emitted) == 1
     event = emitted[0]
-    assert event.source_id == panel._id
+    assert event.source_id == panel.widget_id
     assert event.scene_id == scene_id
     # Only the axis that moved: ``update_slice_indices`` merges.
     assert event.slice_indices == {0: 5}
@@ -109,7 +109,7 @@ def test_toggle_click_emits_event_and_applies_optimistically():
 
     assert len(emitted) == 1
     event = emitted[0]
-    assert event.source_id == panel._id
+    assert event.source_id == panel.widget_id
     assert event.scene_id == scene_id
     assert event.displayed_axes == (0, 1, 2)
     # Every axis keeps its position in the model: nothing to hand over.
@@ -155,7 +155,7 @@ def test_inbound_echo_skips_slider_values_but_applies_displayed_axes():
     panel, scene_id = _make_panel(with_toggle=True, displayed_axes=(1, 2))
 
     event = _dims_changed_event(
-        source_id=panel._id,  # our own echo
+        source_id=panel.widget_id,  # our own echo
         scene_id=scene_id,
         displayed=(0, 1, 2),
         slices={0: 999, 1: 0, 2: 0},

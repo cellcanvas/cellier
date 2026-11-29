@@ -78,7 +78,7 @@ class QtTrailControls(VisualIdGroup):
 
         from cellier.gui.qt.visuals._chrome import labelled_row, titled_group
 
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._init_visual_ids(visual_id)
         self._axes = tuple(int(axis) for axis, _label in axes)
         if not self._axes:
@@ -173,7 +173,7 @@ class QtTrailControls(VisualIdGroup):
     # ── model -> widget ──────────────────────────────────────────────────────
 
     def _on_trail_changed(self, event: TrailChangedEvent) -> None:
-        if event.source_id == self._id:
+        if event.source_id == self.widget_id:
             return  # echo from our own change; ignore
         for axis in self._axes:
             window = event.trail.get(axis)
@@ -200,7 +200,7 @@ class QtTrailControls(VisualIdGroup):
             # object it adopts, so visuals must never share one.
             self.changed.emit(
                 TrailUpdateEvent(
-                    source_id=self._id,
+                    source_id=self.widget_id,
                     visual_id=visual_id,
                     axis=axis,
                     config=None if window is None else window.model_copy(),

@@ -48,6 +48,9 @@ method filters on.
 | `on_canvas_connected`, `on_canvas_first_frame`, `on_scene_ready` | one-shot: the callback takes no argument |
 | `subscribe(event_type, callback, *, owner_id, entity_id=None)` | any event the controller emits, including the [other changes](#other-changes) below, which have no `on_*` method; not pick events |
 
+A widget changes the model by sending a request (an `*UpdateEvent`) and
+receives these events back; see [Writing a widget](widgets.md).
+
 ## Subscriptions
 
 ::: cellier.events.SubscriptionHandle

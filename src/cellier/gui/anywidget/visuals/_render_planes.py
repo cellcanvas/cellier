@@ -125,7 +125,7 @@ class AnywidgetRenderPlanesControls(VisualIdGroup, anywidget.AnyWidget):
         **kwargs,
     ) -> None:
         super().__init__(**kwargs)
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._init_visual_ids(visual_id)
         self._shown: dict[str, Any] = {}
         self._editor = RenderPlanesEditor(
@@ -134,7 +134,7 @@ class AnywidgetRenderPlanesControls(VisualIdGroup, anywidget.AnyWidget):
             axis_ids,
             axis_names,
             planes,
-            self._id,
+            self.widget_id,
             self.changed.emit,
             self._show,
             displayed_axes=displayed_axes,

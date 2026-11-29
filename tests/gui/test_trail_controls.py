@@ -256,7 +256,7 @@ def test_an_edit_emits_the_whole_window_once_per_visual(trail_widget):
 
     assert [event.visual_id for event in emitted] == ids
     assert all(isinstance(event, TrailUpdateEvent) for event in emitted)
-    assert all(event.source_id == widget._id for event in emitted)
+    assert all(event.source_id == widget.widget_id for event in emitted)
     assert all(event.axis == 0 for event in emitted)
     for event in emitted:
         assert event.config.before == 5.0
@@ -320,7 +320,7 @@ def test_the_widget_ignores_its_own_echo(trail_widget):
     widget, _emitted = _seeded(widget_cls)
 
     widget._on_trail_changed(
-        TrailChangedEvent(source_id=widget._id, visual_id=uuid4(), trail={})
+        TrailChangedEvent(source_id=widget.widget_id, visual_id=uuid4(), trail={})
     )
 
     assert widget.is_enabled(0)

@@ -76,6 +76,7 @@ nav = [
             { "Common" = "api/gui.md" },
             { "Qt" = "api/gui_qt.md" },
             { "Anywidget" = "api/gui_anywidget.md" },
+            { "Writing a widget" = "api/widgets.md" },
         ] },
         { "Clipping" = "api/clipping.md" },
         { "Events" = "api/events.md" },

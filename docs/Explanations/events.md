@@ -54,7 +54,7 @@ production caller of `EventBus`.
 
 Every reusable cellier widget that connects to the event bus must expose:
 
-- `_id: UUID` — a stable UUID generated at construction (one per widget instance).
+- `widget_id: UUID` — a stable UUID generated at construction (one per widget instance).
 - `changed: Signal = Signal(object)` — psygnal signal emitted when the widget's value
   changes.  The payload is an `*UpdateEvent` (`AppearanceUpdateEvent`,
   `DimsUpdateEvent`, or `AABBUpdateEvent`).
@@ -100,10 +100,10 @@ def connect_widget(
 
 1. Connects `widget.changed → self._incoming_events.emit` so that `*UpdateEvent`
    payloads enter the controller's incoming-event pipeline.
-2. Connects `widget.closed → self.unsubscribe_owner(widget._id)` so that bus
+2. Connects `widget.closed → self.unsubscribe_owner(widget.widget_id)` so that bus
    subscriptions are cleaned up automatically when the widget closes.
 3. Registers each `SubscriptionSpec` on the outgoing event bus with
-   `owner_id=widget._id`.
+   `owner_id=widget.widget_id`.
 
 Typical call site after construction:
 
@@ -1590,7 +1590,7 @@ every programmatic `setValue()` call. This prevents the widget's own `valueChang
 signal from firing during a model-driven update.
 
 Echo filtering requires that every bus event carry a `source_id` that identifies the
-originating widget. Widgets check `if event.source_id == self._id: return` at the top
+originating widget. Widgets check `if event.source_id == self.widget_id: return` at the top
 of their bus handlers.
 
 ### The challenge: psygnal does not carry caller metadata
@@ -1691,7 +1691,7 @@ class QtDimsControl:
     closed: Signal = Signal()
 
     def __init__(self, scene_id, ...):
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._scene_id = scene_id
         # No controller reference — wired externally via connect_widget.
 
@@ -1703,7 +1703,7 @@ class QtDimsControl:
         )]
 
     def _on_dims_changed(self, event: DimsChangedEvent) -> None:
-        if event.source_id == self._id:
+        if event.source_id == self.widget_id:
             return  # echo from our own slider move; ignore
         for axis, sld in self._sliders.items():
             value = event.dims_state.selection.slice_indices.get(axis)
@@ -1715,7 +1715,7 @@ class QtDimsControl:
                    if axis not in self._displayed_axes}
         # Emit on changed; connect_widget has wired this to _incoming_events.emit.
         self.changed.emit(DimsUpdateEvent(
-            source_id=self._id,
+            source_id=self.widget_id,
             scene_id=self._scene_id,
             slice_indices=updates,
             displayed_axes=None,
@@ -2170,7 +2170,7 @@ a widget that follows the decoupled widget contract.
 
 ```
 QtClimRangeSlider
-      ↓  changed.emit(AppearanceUpdateEvent(source_id=slider._id, field="clim", ...))
+      ↓  changed.emit(AppearanceUpdateEvent(source_id=slider.widget_id, field="clim", ...))
 controller._incoming_events   ← connect_widget wired slider.changed → this bus
       ↓
 _on_appearance_update()       ← incoming bus subscriber; calls update_appearance_field
@@ -2201,7 +2201,7 @@ call in widget code:
 # Inside QtClimRangeSlider._on_slider_changed — no controller import required:
 self.changed.emit(
     AppearanceUpdateEvent(
-        source_id=self._id,
+        source_id=self.widget_id,
         visual_id=self._visual_id,
         field="clim",
         value=value,
@@ -2221,7 +2221,7 @@ def _on_appearance_update(self, event: AppearanceUpdateEvent) -> None:
     )
 ```
 
-`update_appearance_field` sets `_source_id_override` to `slider._id`, then sets
+`update_appearance_field` sets `_source_id_override` to `slider.widget_id`, then sets
 `visual.appearance.clim = (0.0, 1.0)`. psygnal fires `_on_appearance_psygnal`
 synchronously before `setattr` returns.
 
@@ -2231,7 +2231,7 @@ synchronously before `setattr` returns.
 def _on_appearance_psygnal(info: EmissionInfo) -> None:
     field_name = info.signal.name  # "clim"
     new_value = info.args[0]  # (0.0, 1.0)
-    resolved_source_id = _source_id_override.get() or self._id  # widget._id
+    resolved_source_id = _source_id_override.get() or self._id  # widget.widget_id
     self._outgoing_events.emit(AppearanceChangedEvent(
         source_id=resolved_source_id,
         visual_id=visual_id,
@@ -2253,7 +2253,7 @@ def _on_appearance_psygnal(info: EmissionInfo) -> None:
 2. Any external `on_appearance_changed` callback registered by the application
 
 The widget that triggered the change also has a subscription to
-`AppearanceChangedEvent`. It checks `if event.source_id == self._id: return` and
+`AppearanceChangedEvent`. It checks `if event.source_id == self.widget_id: return` and
 skips the event. `blockSignals` is not needed here — the widget is only reading
 the event, not driving a Qt signal.
 

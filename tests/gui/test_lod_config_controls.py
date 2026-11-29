@@ -128,7 +128,7 @@ def test_it_shows_the_config_and_edits_it(controller, toolkit):
         GeometryLodConfig(dims_drag_draw="full", camera_motion="full"),
         visual.lod,
     ]
-    assert {event.source_id for event in seen} == {widget._id}
+    assert {event.source_id for event in seen} == {widget.widget_id}
 
     # A change from elsewhere is shown, and stamped as the controller's.
     controller.set_lod_config(visual.id, dims_drag_draw="coarse")

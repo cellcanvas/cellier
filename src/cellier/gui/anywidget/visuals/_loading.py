@@ -65,7 +65,7 @@ class AnywidgetLoadingIndicator(VisualIdGroup, anywidget.AnyWidget):
         **kwargs,
     ) -> None:
         super().__init__(**kwargs)
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._init_visual_ids(visual_id)
         self._model = LoadingIndicatorModel(
             self._visual_ids, initial or {}, self._show, levels

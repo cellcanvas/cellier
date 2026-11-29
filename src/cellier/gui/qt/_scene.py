@@ -310,7 +310,7 @@ class QtDimsControl:
         parent: QWidget | None = None,
     ) -> None:
         # ── Cellier layer ────────────────────────────────────────────────────
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._scene_id = scene_id
         self._slider_axes: tuple[int, ...] | None = (
             None if slider_axes is None else tuple(slider_axes)
@@ -500,7 +500,7 @@ class QtDimsControl:
         # since it sent them.  The positions ride on the event rather than on
         # ``dims_state``: the render layer takes the region instead, but a
         # slider that something else moved still has to resync.
-        if event.source_id != self._id:
+        if event.source_id != self.widget_id:
             for axis in self._sliders:
                 value = event.slice_indices.get(axis)
                 if value is not None:
@@ -540,7 +540,7 @@ class QtDimsControl:
         self._scope_open = True
         self.changed.emit(
             DimsInteractionUpdateEvent(
-                source_id=self._id, scene_id=self._scene_id, phase="begin"
+                source_id=self.widget_id, scene_id=self._scene_id, phase="begin"
             )
         )
 
@@ -563,7 +563,7 @@ class QtDimsControl:
         self._scope_open = False
         self.changed.emit(
             DimsInteractionUpdateEvent(
-                source_id=self._id, scene_id=self._scene_id, phase="end"
+                source_id=self.widget_id, scene_id=self._scene_id, phase="end"
             )
         )
 
@@ -581,7 +581,7 @@ class QtDimsControl:
             return
         self.changed.emit(
             DimsUpdateEvent(
-                source_id=self._id,
+                source_id=self.widget_id,
                 scene_id=self._scene_id,
                 slice_indices=updates,
                 displayed_axes=None,
@@ -622,7 +622,7 @@ class QtDimsControl:
         box = self._thickness_boxes.get(axis)
         self.changed.emit(
             DimsUpdateEvent(
-                source_id=self._id,
+                source_id=self.widget_id,
                 scene_id=self._scene_id,
                 slice_indices=None,
                 displayed_axes=None,
@@ -648,7 +648,7 @@ class QtDimsControl:
         try:
             self.changed.emit(
                 DimsUpdateEvent(
-                    source_id=self._id,
+                    source_id=self.widget_id,
                     scene_id=self._scene_id,
                     slice_indices=None,
                     displayed_axes=tuple(target_displayed),

@@ -109,7 +109,7 @@ class AnywidgetVisualRenderPanel(anywidget.AnyWidget):
             values=self._serialise(values),
             **kwargs,
         )
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._visual_ids = list(visual_ids)
         self._applying = False
         self.observe(self._on_values_change, names=["values"])
@@ -213,7 +213,7 @@ class AnywidgetVisualRenderPanel(anywidget.AnyWidget):
             for visual_id in self._visual_ids:
                 self.changed.emit(
                     VisualRenderUpdateEvent(
-                        source_id=self._id,
+                        source_id=self.widget_id,
                         visual_id=visual_id,
                         field=field,
                         value=value,
@@ -247,7 +247,7 @@ class AnywidgetVisualRenderPanel(anywidget.AnyWidget):
     # ------------------------------------------------------------------
 
     def _on_visual_render_changed(self, event: VisualRenderChangedEvent) -> None:
-        if event.source_id == self._id:
+        if event.source_id == self.widget_id:
             return
         self._apply(event.field_name, event.new_value)
 
@@ -383,6 +383,6 @@ class AnywidgetVisualPickingControls(AnywidgetVisualRenderPanel):
         ]
 
     def _on_pick_write_changed(self, event: PickWriteChangedEvent) -> None:
-        if event.source_id == self._id:
+        if event.source_id == self.widget_id:
             return
         self._apply("pick_write", event.pick_write)

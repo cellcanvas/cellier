@@ -82,7 +82,7 @@ class QtLoadingConfigControls(VisualIdGroup):
 
         from cellier.gui.qt.visuals._chrome import titled_group
 
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._init_visual_ids(visual_id)
 
         content = QWidget(parent)
@@ -128,7 +128,7 @@ class QtLoadingConfigControls(VisualIdGroup):
             self.DEFAULT_TITLE if title is None else title, content, parent
         )
         self._editor = LoadingConfigEditor(
-            self._visual_ids, loading, self._id, self.changed.emit, self._show
+            self._visual_ids, loading, self.widget_id, self.changed.emit, self._show
         )
         self._show(dict(loading), "")
 

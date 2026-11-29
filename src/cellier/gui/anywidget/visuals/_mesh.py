@@ -191,10 +191,10 @@ class AnywidgetMeshSectionControls(VisualIdGroup, anywidget.AnyWidget):
         super().__init__(
             fields=[field._asdict() for field in mesh_section_fields()], **kwargs
         )
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._init_visual_ids(visual_id)
         self._editor = MeshSectionEditor(
-            self._visual_ids, section, self._id, self.changed.emit, self._show
+            self._visual_ids, section, self.widget_id, self.changed.emit, self._show
         )
         self._show(dict(section), "")
         self._visibility = SectionVisibility(displayed_dimensions, self._set_shown)

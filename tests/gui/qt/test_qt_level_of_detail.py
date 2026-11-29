@@ -157,7 +157,7 @@ def test_the_echo_of_its_own_write_is_ignored(qtbot):
     ):
         control._on_appearance_changed(
             AppearanceChangedEvent(
-                source_id=control._id,
+                source_id=control.widget_id,
                 visual_id=control.visual_ids[0],
                 field_name=field,
                 new_value=value,

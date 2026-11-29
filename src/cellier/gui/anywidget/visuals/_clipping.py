@@ -127,7 +127,7 @@ class AnywidgetClippingPlanesControls(VisualIdGroup, anywidget.AnyWidget):
         **kwargs,
     ) -> None:
         super().__init__(axis_names=[*map(str, axis_names)], **kwargs)
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._init_visual_ids(visual_id)
         self._editor = ClippingPlanesEditor(
             self._visual_ids,
@@ -135,7 +135,7 @@ class AnywidgetClippingPlanesControls(VisualIdGroup, anywidget.AnyWidget):
             axis_names,
             bounds,
             planes,
-            self._id,
+            self.widget_id,
             self.changed.emit,
             self._show,
             data_store_id=data_store_id,

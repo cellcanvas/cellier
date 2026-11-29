@@ -113,7 +113,7 @@ def test_echoed_event_is_ignored(qtbot):
 
     control._sliders[0].setValue(3)
     event = _dims_changed_event(
-        source_id=control._id,
+        source_id=control.widget_id,
         scene_id=scene.id,
         displayed=(1, 2),
         slices={0: 999},

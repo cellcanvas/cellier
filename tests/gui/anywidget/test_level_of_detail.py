@@ -81,7 +81,7 @@ def test_a_trait_edit_emits_one_update_event(field, value):
     setattr(widget, field, value)
     assert len(emitted) == 1
     event = emitted[0]
-    assert event.source_id == widget._id
+    assert event.source_id == widget.widget_id
     assert event.visual_id == visual_id
     assert event.field == field
     assert event.value == value
@@ -101,8 +101,8 @@ def test_an_inbound_change_updates_the_trait_without_reemitting(field):
 
 def test_the_echo_of_its_own_write_is_ignored():
     widget, visual_id = _make()
-    _changed(widget, visual_id, "settled_lod_bias", 9.0, source_id=widget._id)
-    _changed(widget, visual_id, "coarsest_while_moving_3d", False, widget._id)
+    _changed(widget, visual_id, "settled_lod_bias", 9.0, source_id=widget.widget_id)
+    _changed(widget, visual_id, "coarsest_while_moving_3d", False, widget.widget_id)
     assert widget.settled_lod_bias == pytest.approx(1.0)
     assert widget.coarsest_while_moving_3d is True
 

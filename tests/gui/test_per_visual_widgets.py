@@ -437,7 +437,7 @@ def test_a_qt_widget_ignores_its_own_echo(kind, qtbot):
 
     widget._on_visual_render_changed(
         VisualRenderChangedEvent(
-            source_id=widget._id,
+            source_id=widget.widget_id,
             visual_id=uuid4(),
             field_name="outline.placement"
             if "outline" in kind

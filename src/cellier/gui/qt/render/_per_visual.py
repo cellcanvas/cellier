@@ -88,7 +88,7 @@ class QtVisualRenderPanel:
         from qtpy.QtCore import Qt
         from qtpy.QtWidgets import QVBoxLayout, QWidget
 
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._visual_ids = list(visual_ids)
         self._values = dict(values)
         self._appliers: dict[str, Callable[[Any], None]] = {}
@@ -157,7 +157,7 @@ class QtVisualRenderPanel:
         for visual_id in self._visual_ids:
             self.changed.emit(
                 VisualRenderUpdateEvent(
-                    source_id=self._id,
+                    source_id=self.widget_id,
                     visual_id=visual_id,
                     field=field,
                     value=value,
@@ -169,7 +169,7 @@ class QtVisualRenderPanel:
     # ------------------------------------------------------------------
 
     def _on_visual_render_changed(self, event: VisualRenderChangedEvent) -> None:
-        if event.source_id == self._id:
+        if event.source_id == self.widget_id:
             return  # echo from our own change; ignore
         applier = self._appliers.get(event.field_name)
         if applier is None:
@@ -497,7 +497,7 @@ class QtLabelsOutlineControls(_QtPaletteFollowingPanel):
     def _on_visual_render_changed(self, event: VisualRenderChangedEvent) -> None:
         if (
             event.field_name == "outline_depth_range"
-            and event.source_id != self._id
+            and event.source_id != self.widget_id
             and "outline_depth_range" not in self._appliers
         ):
             # The row is not drawn in this mode, but the value is what it
@@ -793,7 +793,7 @@ class QtVisualPickingControls(QtVisualRenderPanel):
         ]
 
     def _on_pick_write_changed(self, event: PickWriteChangedEvent) -> None:
-        if event.source_id == self._id:
+        if event.source_id == self.widget_id:
             return
         self._values["pick_write"] = event.pick_write
         self._appliers["pick_write"](event.pick_write)

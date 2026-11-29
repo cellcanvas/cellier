@@ -122,7 +122,7 @@ def test_a_trait_edit_emits_an_update_for_that_section(kind):
     assert emitted[0].section == panel.section
     assert emitted[0].field == "enabled"
     assert emitted[0].value == panel.enabled
-    assert emitted[0].source_id == panel._id
+    assert emitted[0].source_id == panel.widget_id
 
 
 def test_a_nested_field_emits_its_dotted_path():
@@ -182,7 +182,7 @@ def test_a_panel_ignores_the_echo_of_its_own_change(kind):
 
     panel._on_render_config_changed(
         RenderConfigChangedEvent(
-            source_id=panel._id,
+            source_id=panel.widget_id,
             section=panel.section,
             config=_config_for(panel.section),
             field_name="enabled",

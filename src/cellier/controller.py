@@ -4516,7 +4516,7 @@ class CellierController:
         """Set one field on an overlay model.
 
         Tags the emitted ``OverlayChangedEvent`` with *source_id*.  GUI
-        widgets should pass their own widget id so their own subscription
+        widgets should pass their ``widget_id`` so their own subscription
         can ignore the echo.
 
         Parameters
@@ -8238,7 +8238,7 @@ class CellierController:
         visual_id :
             Target visual.
         field :
-            One of ``VISUAL_RENDER_FIELDS``: ``"outline.slot"``,
+            One of ``"outline.slot"``,
             ``"outline.placement"``, ``"ambient_occlusion"``,
             ``"pick_write"`` and, on a labels visual,
             ``"outline_selected_labels"``, ``"outline_mode"`` and
@@ -8247,7 +8247,7 @@ class CellierController:
             New value for the field.
         source_id :
             UUID to stamp on the emitted ``VisualRenderChangedEvent``.  GUI
-            widgets should pass their own widget id so their own
+            widgets should pass their ``widget_id`` so their own
             subscription can ignore the echo.
 
         Raises
@@ -8310,7 +8310,7 @@ class CellierController:
             A multiscale image or labels visual.
         source_id :
             UUID to stamp on the emitted ``LoadingConfigChangedEvent``.  GUI
-            widgets pass their own widget id so their own subscription can
+            widgets pass their ``widget_id`` so their own subscription can
             ignore the echo.
         **fields :
             ``ProgressiveLoadingConfig`` fields: ``backstop_level``,
@@ -8398,7 +8398,7 @@ class CellierController:
             one no other visual holds.
         source_id :
             UUID to stamp on the emitted ``TrailChangedEvent``.  GUI widgets
-            should pass their own widget id so their own subscription can
+            should pass their ``widget_id`` so their own subscription can
             ignore the echo.
 
         Raises
@@ -9129,7 +9129,7 @@ class CellierController:
         or not it is displayed, so this never adds or removes one.
 
         Tags the emitted bus event with *source_id*.
-        GUI widgets should pass their own widget id so their own
+        GUI widgets should pass their ``widget_id`` so their own
         ``DimsChangedEvent`` subscription can ignore the echo.
 
         By default the move is a **jump**: every visual plans in full at
@@ -9332,7 +9332,7 @@ class CellierController:
         """Set one field on a visual's appearance model.
 
         Tags the emitted bus event with *source_id*.
-        GUI widgets should pass their own widget id so their own
+        GUI widgets should pass their ``widget_id`` so their own
         ``AppearanceChangedEvent`` subscription can ignore the echo.
 
         Parameters
@@ -9373,7 +9373,7 @@ class CellierController:
         """Set one field on a scene's background appearance model.
 
         Tags the emitted bus event with *source_id*.  GUI widgets should pass
-        their own widget id so their own ``BackgroundChangedEvent``
+        their ``widget_id`` so their own ``BackgroundChangedEvent``
         subscription can ignore the echo.
 
         Parameters
@@ -9505,7 +9505,7 @@ class CellierController:
         """Set one field on one channel of an image visual.
 
         Tags the emitted bus event with *source_id*.  GUI widgets should pass
-        their own widget id so their own ``ChannelAppearanceChangedEvent``
+        their ``widget_id`` so their own ``ChannelAppearanceChangedEvent``
         subscription can ignore the echo.
 
         This mutates a single visual only.  When a channel is shared in
@@ -9908,7 +9908,7 @@ class CellierController:
             Target visual.
         source_id :
             UUID to stamp on the emitted ``LodConfigChangedEvent``.  GUI
-            widgets pass their own widget id so their own subscription
+            widgets pass their ``widget_id`` so their own subscription
             can ignore the echo.
         **fields :
             ``GeometryLodConfig`` fields to replace: ``dims_drag``,
@@ -9978,7 +9978,7 @@ class CellierController:
             level-0 data coordinates.  Empty removes them all.
         source_id :
             UUID to stamp on the emitted ``ClippingPlanesChangedEvent``.
-            GUI widgets pass their own widget id so their own
+            GUI widgets pass their ``widget_id`` so their own
             subscription can ignore the echo.
 
         Returns
@@ -10111,7 +10111,7 @@ class CellierController:
             world space.  At most four.  Empty removes them all.
         source_id :
             UUID to stamp on the emitted ``RenderPlanesChangedEvent``.  GUI
-            widgets pass their own widget id so their own subscription
+            widgets pass their ``widget_id`` so their own subscription
             can ignore the echo.
 
         Returns
@@ -11064,7 +11064,7 @@ class CellierController:
         """Set one field on a visual's AABB params model.
 
         Tags the emitted bus event with *source_id*.
-        GUI widgets should pass their own widget id so their own
+        GUI widgets should pass their ``widget_id`` so their own
         ``AABBChangedEvent`` subscription can ignore the echo.
 
         Parameters
@@ -11104,7 +11104,7 @@ class CellierController:
         """Set ``displayed_axes`` on a scene's dims.
 
         Tags the emitted bus event with *source_id*.
-        GUI widgets should pass their own widget id so their own
+        GUI widgets should pass their ``widget_id`` so their own
         ``DimsChangedEvent`` subscription can ignore the echo.
 
         Parameters
@@ -11311,7 +11311,7 @@ class CellierController:
             New value for the field.
         source_id :
             UUID to stamp on the emitted ``RenderConfigChangedEvent``.  GUI
-            widgets should pass their own widget id so their own
+            widgets should pass their ``widget_id`` so their own
             subscription can ignore the echo.  Defaults to the controller's
             own ID.
 
@@ -15080,7 +15080,8 @@ class CellierController:
         ----------
         owner_id :
             The UUID used as ``owner_id`` when the subscriptions were
-            registered (for a widget wired by `connect_widget`, the widget's id).
+            registered (for a widget wired by `connect_widget`, its
+            ``widget_id``).
         """
         self._outgoing_events.unsubscribe_all(owner_id)
 
@@ -15090,38 +15091,37 @@ class CellierController:
         *,
         subscription_specs: list[SubscriptionSpec] | None = None,
     ) -> None:
-        """Wire a widget's psygnal signals to the bus and register subscriptions.
+        """Wire a widget's signals to the controller and register its subscriptions.
 
         Widgets declare their intent through two psygnal signals and an optional
         list of ``SubscriptionSpec`` objects, so they never import or hold a
         reference to ``CellierController``.
 
-        The caller is responsible for constructing the widget and passing the
-        specs — typically obtained from ``widget.subscription_specs()``.
+        The caller builds the widget and passes the specs, usually
+        ``widget.subscription_specs()``.
 
         Parameters
         ----------
-        widget :
+        widget : WidgetView
             Any object exposing:
 
-            * ``widget._id`` — a ``UUID`` identifying the widget.  The
+            * ``widget.widget_id``: a ``UUID`` identifying the widget.  The
               widget passes it as ``source_id`` on its changes, and it is
               the ``owner_id`` of the widget's subscriptions.
-            * ``widget.changed`` — a psygnal ``Signal`` that emits an
+            * ``widget.changed``: a psygnal ``Signal`` that emits an
               ``*UpdateEvent`` when the user changes a value.  Connected to
               ``incoming_events.emit``.
-            * ``widget.closed`` — a psygnal ``Signal`` (no arguments) emitted
+            * ``widget.closed``: a psygnal ``Signal`` (no arguments) emitted
               when the widget is closed.  Removes every subscription
               registered for the widget (`unsubscribe_owner`).
 
-        subscription_specs :
-            Optional list of ``SubscriptionSpec`` entries describing which
-            outgoing bus events the widget wants to receive.  Pass ``None``
-            (or omit the argument) for pure-output widgets that do not need
-            model-driven updates.
+        subscription_specs : list[SubscriptionSpec] or None
+            The changed events the widget wants to receive, each registered
+            with ``widget.widget_id`` as its owner.  Pass ``None`` (or omit the
+            argument) for a widget that only sends requests.
         """
         widget.changed.connect(self._incoming_events.emit)
-        owner_id = widget._id
+        owner_id = widget.widget_id
         widget.closed.connect(lambda: self.unsubscribe_owner(owner_id))
         for spec in subscription_specs or []:
             self._outgoing_events.subscribe(

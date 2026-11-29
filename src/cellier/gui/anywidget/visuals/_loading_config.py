@@ -80,10 +80,10 @@ class AnywidgetLoadingConfigControls(VisualIdGroup, anywidget.AnyWidget):
             fields=[field._asdict() for field in loading_config_fields(n_levels)],
             **kwargs,
         )
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._init_visual_ids(visual_id)
         self._editor = LoadingConfigEditor(
-            self._visual_ids, loading, self._id, self.changed.emit, self._show
+            self._visual_ids, loading, self.widget_id, self.changed.emit, self._show
         )
         self._show(dict(loading), "")
         self.observe(self._on_edit, names="edit")

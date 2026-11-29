@@ -110,7 +110,7 @@ class AnywidgetLevelOfDetailControls(VisualIdGroup, anywidget.AnyWidget):
             bias_range=list(SETTLED_BIAS_RANGE),
             **kwargs,
         )
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._init_visual_ids(visual_id)
         self._scene_ids = tuple(scene_ids)
         self._applying = False
@@ -150,7 +150,7 @@ class AnywidgetLevelOfDetailControls(VisualIdGroup, anywidget.AnyWidget):
     # -- model -> widget ------------------------------------------------------
 
     def _on_appearance_changed(self, event: AppearanceChangedEvent) -> None:
-        if event.source_id == self._id:
+        if event.source_id == self.widget_id:
             return  # echo of our own change
         if event.field_name not in LEVEL_OF_DETAIL_FIELDS:
             return
