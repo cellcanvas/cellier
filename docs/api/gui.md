@@ -37,6 +37,12 @@ clipping planes rows with the extents added, in world units.
 ::: cellier.gui.RenderPlaneGizmoTarget
 ::: cellier.gui.get_render_plane_gizmo_data
 
+## Gaussian splat control model
+
+The rows and values a Gaussian splat control of either toolkit draws.
+
+::: cellier.gui.GaussianSplatControlsModel
+
 ## Dataset info
 
 ::: cellier.gui.dataset_info_from_path

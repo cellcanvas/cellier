@@ -69,6 +69,7 @@ viewer.add_image_multiscale(
 ### Appearance fields
 
 ::: cellier.convenience.ImageControl
+::: cellier.convenience.GaussianSplatControl
 ::: cellier.convenience.FieldControls
 
 ### Planes

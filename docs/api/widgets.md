@@ -120,6 +120,27 @@ A widget that only sends requests has nothing to subscribe to: return an
 empty list from `subscription_specs()`, or call `connect_widget(widget)`
 without specs.
 
+### In a notebook
+
+Derive a notebook widget from
+[`CellierAnyWidget`](gui_anywidget.md#cellier.gui.anywidget.CellierAnyWidget)
+instead of `anywidget.AnyWidget`:
+
+```python
+import traitlets
+from cellier.gui.anywidget import CellierAnyWidget
+
+
+class OpacitySlider(CellierAnyWidget):
+    _esm = "..."
+    value = traitlets.Float(1.0).tag(sync=True)
+```
+
+A controller may only be used from the thread its viewer runs on, and
+JupyterLab delivers a widget's messages on another one. `CellierAnyWidget`
+handles them on the viewer's thread, so an observer may emit `changed`
+straight away.
+
 ### When a request is refused
 
 The controller method that handles a request validates it, so a bad value or
@@ -153,6 +174,8 @@ Subscribe to the changed event in the last column to keep a widget in step.
 | `SingleAppearanceUpdateEvent` | `update_single_appearance_field` | `SingleAppearanceChangedEvent` |
 | `ChannelAppearanceUpdateEvent` | `update_channel_appearance_field` | `ChannelAppearanceChangedEvent` |
 | `ImageCompositeUpdateEvent` | `set_image_composite` | `ImageCompositeChangedEvent` |
+| `GaussianSplatHighlightUpdateEvent` | `set_gaussian_splat_highlight` | `GaussianSplatHighlightChangedEvent` |
+| `GaussianSplatContrastFitUpdateEvent` | `fit_gaussian_splat_contrast` | `ChannelAppearanceChangedEvent`, `GaussianSplatHighlightChangedEvent` |
 | `AABBUpdateEvent` | `update_aabb_field` | `AABBChangedEvent` |
 | `VisualRenderUpdateEvent` | `update_visual_render_field` | `VisualRenderChangedEvent` |
 | `LoadingConfigUpdateEvent` | `set_loading_config` | `LoadingConfigChangedEvent` |
@@ -185,6 +208,8 @@ events on the [events page](events.md).
 ::: cellier.events.SingleAppearanceUpdateEvent
 ::: cellier.events.ChannelAppearanceUpdateEvent
 ::: cellier.events.ImageCompositeUpdateEvent
+::: cellier.events.GaussianSplatHighlightUpdateEvent
+::: cellier.events.GaussianSplatContrastFitUpdateEvent
 ::: cellier.events.AABBUpdateEvent
 ::: cellier.events.VisualRenderUpdateEvent
 ::: cellier.events.LoadingConfigUpdateEvent

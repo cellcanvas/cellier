@@ -80,6 +80,10 @@ The data these are built from comes from the [toolkit-neutral helpers](gui.md#cl
     options:
       inherited_members: false
 
+## Gaussian splats
+
+::: cellier.gui.anywidget.visuals.AnywidgetGaussianSplatControls
+
 ## Meshes
 
 ::: cellier.gui.anywidget.visuals.AnywidgetMeshSectionControls
@@ -160,3 +164,12 @@ The generic controls the widgets above are made from: each drives one appearance
 ::: cellier.gui.anywidget.visuals.AnywidgetIntSpin
 ::: cellier.gui.anywidget.visuals.AnywidgetBoundedSlider
 ::: cellier.gui.anywidget.visuals.AnywidgetColorPicker
+
+## Base class
+
+The base of the widgets above, for [a widget you write](widgets.md#in-a-notebook).
+
+::: cellier.gui.anywidget.CellierAnyWidget
+    options:
+      members: false
+      inherited_members: false

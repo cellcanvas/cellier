@@ -74,6 +74,8 @@ See [`CellierController.on_pick`](controller.md#cellier.CellierController.on_pic
 ::: cellier.events.LinesPickInfo
 ::: cellier.events.MeshPickEvent
 ::: cellier.events.MeshPickInfo
+::: cellier.events.GaussianSplatPickEvent
+::: cellier.events.GaussianSplatPickInfo
 ::: cellier.events.GraphPickEvent
 ::: cellier.events.GraphNodePickInfo
 ::: cellier.events.GraphEdgePickInfo
@@ -158,6 +160,8 @@ section's changes and filters on `section`.
 ::: cellier.events.SingleAppearanceChangedEvent
 ::: cellier.events.ChannelAppearanceChangedEvent
 ::: cellier.events.ImageCompositeChangedEvent
+::: cellier.events.GaussianSplatChannelsChangedEvent
+::: cellier.events.GaussianSplatHighlightChangedEvent
 ::: cellier.events.PickWriteChangedEvent
 ::: cellier.events.LoadingConfigChangedEvent
 ::: cellier.events.VisualRenderChangedEvent
