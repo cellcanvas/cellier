@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-import anywidget
 import traitlets
 from psygnal import Signal
 
@@ -29,6 +28,7 @@ from cellier.gui._dims import (
     scene_toggle_axes,
     thickness_axes,
 )
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 
 if TYPE_CHECKING:
@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 _STATIC = Path(__file__).parent / "static"
 
 
-class AnywidgetDimsPanel(anywidget.AnyWidget):
+class AnywidgetDimsPanel(CellierAnyWidget):
     """Renders per-axis slice sliders and an optional 2D/3D toggle button.
 
     ``CellierController.connect_widget`` wires it the same way as the Qt

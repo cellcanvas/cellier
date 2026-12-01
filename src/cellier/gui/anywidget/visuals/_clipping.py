@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-import anywidget
 import traitlets
 from psygnal import Signal
 
@@ -21,6 +20,7 @@ from cellier.gui._clipping_planes import (
     CLIPPING_PLANES_TITLE,
     ClippingPlanesEditor,
 )
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 
 if TYPE_CHECKING:
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 _STATIC = Path(__file__).parent / "static"
 
 
-class AnywidgetClippingPlanesControls(VisualIdGroup, anywidget.AnyWidget):
+class AnywidgetClippingPlanesControls(VisualIdGroup, CellierAnyWidget):
     """A visual's clipping planes: one row per plane, and an add button.
 
     Each row has an enabled checkbox, a flip button, a remove button, the

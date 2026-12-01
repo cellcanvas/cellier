@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-import anywidget
 import traitlets
 from psygnal import Signal
 
@@ -30,6 +29,7 @@ from cellier.gui._level_of_detail import (
     from_control_value,
     moving_field,
 )
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 
 if TYPE_CHECKING:
@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 _STATIC = Path(__file__).parent / "static"
 
 
-class AnywidgetLevelOfDetailControls(VisualIdGroup, anywidget.AnyWidget):
+class AnywidgetLevelOfDetailControls(VisualIdGroup, CellierAnyWidget):
     """Settled bias slider and "coarsest while moving" checkbox.
 
     Mirrors ``QtLevelOfDetailControls``.  The front end shows one checkbox,

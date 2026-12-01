@@ -54,6 +54,10 @@ if TYPE_CHECKING:
     )
     from cellier.convenience.gui._controls_config import Control
     from cellier.data._base_data_store import BaseDataStore
+    from cellier.data.gaussian_splat import (
+        GaussianSplatMemoryStore,
+        GaussianSplatParquetStore,
+    )
     from cellier.data.graph._graph_memory_store import GraphMemoryStore
     from cellier.data.image._image_memory_store import ImageMemoryStore
     from cellier.data.label._label_memory_store import LabelMemoryStore
@@ -72,6 +76,13 @@ if TYPE_CHECKING:
     from cellier.transform import BaseTransform, WorldCoordinateSystem
     from cellier.visuals import ClippingPlane, RenderPlane
     from cellier.visuals._base_visual import VisualOutline
+    from cellier.visuals._gaussian_splat import (
+        GaussianSplatAppearance,
+        GaussianSplatChannelAppearance,
+        GaussianSplatHighlight,
+        GaussianSplatRenderConfig,
+        GaussianSplatVisual,
+    )
     from cellier.visuals._graph_memory import (
         GraphAppearance,
         GraphVisual,
@@ -1718,6 +1729,87 @@ class OrthoViewer(ControlsRegistryMixin, RenderSettingsMixin):
                 outline=outline,
                 ambient_occlusion=ambient_occlusion,
                 clipping_planes=clipping_planes,
+            )
+        )
+        self._record_controls(visuals, controls, name)
+        return visuals
+
+    def add_gaussian_splat(
+        self,
+        data: GaussianSplatMemoryStore | GaussianSplatParquetStore | UUID,
+        channels: dict[int, GaussianSplatChannelAppearance],
+        appearance: GaussianSplatAppearance | None = None,
+        name: str = "gaussian_splat",
+        transform: BaseTransform | None = None,
+        controls: list[Control] | None = None,
+        *,
+        highlight: GaussianSplatHighlight | None = None,
+        clipping_planes: Sequence[ClippingPlane] = (),
+        render_config: GaussianSplatRenderConfig | None = None,
+    ) -> dict[str, GaussianSplatVisual]:
+        """Add localizations to every panel from a single data store.
+
+        With the default ``depth_projection="full"`` each 2D panel adds up
+        every depth, so the spatial sliders do not change what the 2D panels
+        draw of them.  Pass ``GaussianSplatAppearance(
+        depth_projection="slab")`` for panels that draw the scene's slab.
+        The sliders of sliced axes always apply.
+
+        Each panel has GPU memory of its own, up to
+        ``render_config.gpu_budget_bytes``.
+
+        Parameters
+        ----------
+        data : GaussianSplatMemoryStore, GaussianSplatParquetStore or UUID
+            Backing data store or the UUID of an already-registered store.
+        channels : dict[int, GaussianSplatChannelAppearance]
+            How each channel is drawn, by its number in the store.  A channel
+            left out is not drawn or loaded.  Each panel gets copies.
+        appearance : GaussianSplatAppearance or None
+            Shared by the channels; each panel gets a copy.  Defaults to
+            ``GaussianSplatAppearance()`` when ``None``.
+        name : str
+            Base label; each panel's visual is named ``f"{name}_{key}"``.
+        transform : BaseTransform or None
+            Data-to-world transform.  Defaults to identity when ``None``.
+        controls : list[Control] or None
+            The controls to show for this visual: a list of control models,
+            drawn in the order of the list.  The visual's fields are chosen
+            with ``GaussianSplatControl([...])``.
+            The list is used for two groups of controls: one drives the
+            three 2D panels' visuals together, the other the 3D panel's.
+            ``ClippingPlanesControl()`` is drawn in the
+            ``OrthoClippingControls()`` dock.  ``None`` (default) or an empty
+            list shows none.
+        highlight : GaussianSplatHighlight or None
+            Localizations set apart by where they are.  Default none.
+        clipping_planes : Sequence[ClippingPlane]
+            Clipping planes, in the store's data coordinates: the visual is
+            drawn only on the kept side of every enabled plane.  Build them
+            from ``data.data_coordinate_systems[0]``.  They can be changed
+            later by assigning ``visual.clipping_planes``.  Default none.
+        render_config : GaussianSplatRenderConfig or None
+            GPU budget and loading.  Defaults to
+            ``GaussianSplatRenderConfig()`` when ``None``.
+
+        Returns
+        -------
+        dict[str, GaussianSplatVisual]
+        """
+        store = self._resolve_data_store(data)
+        controls = validate_controls(controls, "gaussian_splat", name)
+        self._check_controls_docks(controls, name)
+        visuals = self._fan_out(
+            lambda key, scene: self._controller.add_gaussian_splat(
+                store,
+                scene.id,
+                _copy_channels(channels),
+                _copy(appearance),
+                f"{name}_{key}",
+                highlight=highlight,
+                transform=transform,
+                clipping_planes=clipping_planes,
+                render_config=render_config,
             )
         )
         self._record_controls(visuals, controls, name)

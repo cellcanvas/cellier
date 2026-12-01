@@ -18,12 +18,13 @@ import anywidget
 import ipywidgets
 import traitlets
 
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 
 _STATIC = Path(__file__).parent / "static"
 
 
-class AnywidgetBox(anywidget.AnyWidget):
+class AnywidgetBox(CellierAnyWidget):
     """A flexbox container that mounts child widget views via the manager.
 
     Jupyter only: the children are mounted through the Jupyter widget
@@ -122,7 +123,7 @@ def _refs_from_json(value: object, _obj: object) -> object:
     return value
 
 
-class AnywidgetSlot(anywidget.AnyWidget):
+class AnywidgetSlot(CellierAnyWidget):
     """A column whose children can be replaced after it is displayed.
 
     ``AnywidgetBox`` mounts children through the Jupyter widget manager's

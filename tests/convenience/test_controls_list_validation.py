@@ -18,6 +18,7 @@ from cellier.convenience.gui._controls_config import (
     Control,
     DatasetInfoControl,
     FieldControls,
+    GaussianSplatControl,
     ImageControl,
     LevelOfDetailControl,
     LoadingConfigControl,
@@ -33,15 +34,26 @@ from cellier.convenience.gui._controls_config import (
 
 KINDS = list(ALLOWED_CONTROLS)
 IMAGE_KINDS = ["image", "multiscale_image", "masked_image"]
-FIELD_CONTROL_KINDS = [kind for kind in KINDS if kind not in IMAGE_KINDS]
+FIELD_CONTROL_KINDS = [
+    kind for kind in KINDS if kind not in [*IMAGE_KINDS, "gaussian_splat"]
+]
+#: A Gaussian splat visual draws no ids for an outline or an occlusion to read.
+ID_KINDS = [kind for kind in KINDS if kind != "gaussian_splat"]
 MULTISCALE_VOLUME_KINDS = ["multiscale_image", "multiscale_labels"]
 #: The kinds with levels of detail: the multiscale volumes, and the in-memory
 #: image and labels, whose brick route has levels, and a MaskedImage, whose
-#: two images each have their own.
-LOD_KINDS = [*MULTISCALE_VOLUME_KINDS, "image", "labels", "masked_image"]
+#: two images each have their own; and localizations.
+LOD_KINDS = [
+    *MULTISCALE_VOLUME_KINDS,
+    "image",
+    "labels",
+    "masked_image",
+    "gaussian_splat",
+]
 
 ALL_CONTROLS = [
     ImageControl,
+    GaussianSplatControl,
     FieldControls,
     LevelOfDetailControl,
     BoundingBoxControl,
@@ -61,15 +73,18 @@ ALL_CONTROLS = [
 
 def _make(control_cls: type[Control], kind: str) -> Control:
     """An instance of *control_cls* with a field that is valid for *kind*."""
-    if control_cls in (ImageControl, FieldControls):
+    if control_cls in (ImageControl, FieldControls, GaussianSplatControl):
         return control_cls(fields=["visible"])
     return control_cls()
 
 
 def _field_item(kind: str, fields: list[str]) -> Control:
     """The field control of *kind*, naming *fields*."""
-    cls = ImageControl if kind in IMAGE_KINDS else FieldControls
-    return cls(fields=fields)
+    if kind in IMAGE_KINDS:
+        return ImageControl(fields=fields)
+    if kind == "gaussian_splat":
+        return GaussianSplatControl(fields=fields)
+    return FieldControls(fields)
 
 
 # ---------------------------------------------------------------------------
@@ -77,7 +92,7 @@ def _field_item(kind: str, fields: list[str]) -> Control:
 # ---------------------------------------------------------------------------
 
 
-def test_there_are_ten_visual_kinds_and_fifteen_models():
+def test_there_are_eleven_visual_kinds_and_sixteen_models():
     assert KINDS == [
         "image",
         "multiscale_image",
@@ -89,6 +104,7 @@ def test_there_are_ten_visual_kinds_and_fifteen_models():
         "points",
         "lines",
         "graph",
+        "gaussian_splat",
     ]
     assert list(FIELD_KINDS) == KINDS
     assert {cls for allowed in ALLOWED_CONTROLS.values() for cls in allowed} == set(
@@ -101,6 +117,7 @@ def test_there_are_ten_visual_kinds_and_fifteen_models():
     ("control_cls", "kinds"),
     [
         (ImageControl, IMAGE_KINDS),
+        (GaussianSplatControl, ["gaussian_splat"]),
         (FieldControls, FIELD_CONTROL_KINDS),
         (LevelOfDetailControl, LOD_KINDS),
         (BoundingBoxControl, KINDS),
@@ -109,8 +126,8 @@ def test_there_are_ten_visual_kinds_and_fifteen_models():
             RenderPlanesControl,
             ["image", "multiscale_image", "labels", "multiscale_labels"],
         ),
-        (OutlineControl, KINDS),
-        (AmbientOcclusionControl, KINDS),
+        (OutlineControl, ID_KINDS),
+        (AmbientOcclusionControl, ID_KINDS),
         (PickingControl, KINDS),
         (
             LoadingIndicator,
@@ -239,6 +256,22 @@ def test_field_controls_on_an_image_names_the_image_control(kind):
 def test_an_image_control_on_another_visual_names_field_controls(kind):
     with pytest.raises(ValueError, match=r"FieldControls\("):
         validate_controls([ImageControl(fields=["visible"])], kind, "v")
+
+
+@pytest.mark.parametrize(
+    "item", [ImageControl(fields=["visible"]), FieldControls(["visible"])]
+)
+def test_another_field_control_on_gaussian_splats_names_their_own(item):
+    with pytest.raises(ValueError, match=r"GaussianSplatControl\(fields="):
+        validate_controls([item], "gaussian_splat", "v")
+
+
+def test_a_gaussian_splat_control_on_another_visual_names_that_visuals_own():
+    item = GaussianSplatControl(fields=["visible"])
+    with pytest.raises(ValueError, match=r"ImageControl\(fields="):
+        validate_controls([item], "image", "v")
+    with pytest.raises(ValueError, match=r"FieldControls\("):
+        validate_controls([item], "points", "v")
 
 
 def test_a_mesh_lod_control_on_an_in_memory_mesh_is_refused():
@@ -373,19 +406,25 @@ def test_the_removed_bias_keys_name_the_control_too(kind, old):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("control_cls", [ImageControl, FieldControls])
+@pytest.mark.parametrize(
+    "control_cls", [ImageControl, FieldControls, GaussianSplatControl]
+)
 def test_fields_are_required(control_cls):
     with pytest.raises(TypeError):
         control_cls()
 
 
-@pytest.mark.parametrize("control_cls", [ImageControl, FieldControls])
+@pytest.mark.parametrize(
+    "control_cls", [ImageControl, FieldControls, GaussianSplatControl]
+)
 def test_an_empty_field_list_is_refused(control_cls):
     with pytest.raises(ValueError, match="at least one field"):
         control_cls(fields=[])
 
 
-@pytest.mark.parametrize("control_cls", [ImageControl, FieldControls])
+@pytest.mark.parametrize(
+    "control_cls", [ImageControl, FieldControls, GaussianSplatControl]
+)
 @pytest.mark.parametrize("fields", [True, "visible", None, {"visible"}])
 def test_fields_that_are_not_a_list_are_refused(control_cls, fields):
     """``True`` has no meaning: there is no "every field" value."""
@@ -393,7 +432,9 @@ def test_fields_that_are_not_a_list_are_refused(control_cls, fields):
         control_cls(fields=fields)
 
 
-@pytest.mark.parametrize("control_cls", [ImageControl, FieldControls])
+@pytest.mark.parametrize(
+    "control_cls", [ImageControl, FieldControls, GaussianSplatControl]
+)
 def test_a_field_named_twice_is_refused(control_cls):
     with pytest.raises(ValueError, match="'visible' more than once"):
         control_cls(fields=["visible", "opacity", "visible"])
@@ -421,6 +462,12 @@ def test_negative_image_decimals_are_refused(value):
 def test_non_integer_image_decimals_are_refused(value):
     with pytest.raises(TypeError, match="decimals must be an int"):
         ImageControl(fields=["clim"], decimals=value)
+
+
+@pytest.mark.parametrize("value", [0, -1.0, 100.5])
+def test_a_gaussian_splat_fit_percentile_is_over_zero_and_at_most_100(value):
+    with pytest.raises(ValueError, match="fit_percentile"):
+        GaussianSplatControl(fields=["fit_to_view"], fit_percentile=value)
 
 
 def test_trail_axes_default_to_none():

@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-import anywidget
 import traitlets
 from psygnal import Signal
 
@@ -38,6 +37,7 @@ from cellier.gui._image_controls import (
     mode_values,
     validate_n_displayed_dimensions,
 )
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 
 if TYPE_CHECKING:
@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 _STATIC = Path(__file__).parent / "static"
 
 
-class AnywidgetImageControls(VisualIdGroup, anywidget.AnyWidget):
+class AnywidgetImageControls(VisualIdGroup, CellierAnyWidget):
     """Bidirectional image appearance control for the anywidget GUI.
 
     One control per image visual (or per group of ``OrthoViewer`` panel

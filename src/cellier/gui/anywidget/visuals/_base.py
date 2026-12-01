@@ -21,7 +21,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 from uuid import uuid4
 
-import anywidget
 import traitlets
 from psygnal import Signal
 
@@ -32,6 +31,7 @@ from cellier.gui._appearance_fields import (
     appearance_field_spec,
     normalize_visual_ids,
 )
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 
 if TYPE_CHECKING:
@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 _STATIC = Path(__file__).parent / "static"
 
 
-class AnywidgetAppearanceField(anywidget.AnyWidget):
+class AnywidgetAppearanceField(CellierAnyWidget):
     """Bidirectional control for **one** appearance field on one or more visuals.
 
     Mirrors ``QtAppearanceField``: same constructor keyword, same

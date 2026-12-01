@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 from uuid import uuid4
 
-import anywidget
 import traitlets
 from psygnal import Signal
 
@@ -40,6 +39,7 @@ from cellier.gui._render_controls import (
     visual_path,
     with_api_path,
 )
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 
 if TYPE_CHECKING:
@@ -64,7 +64,7 @@ def _choice_options(choices, auto_suffix: str = "") -> list[list]:
     return options
 
 
-class AnywidgetVisualRenderPanel(anywidget.AnyWidget):
+class AnywidgetVisualRenderPanel(CellierAnyWidget):
     """Base for a notebook panel driving one visual's screen-space settings.
 
     Parameters

@@ -6,12 +6,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-import anywidget
 import traitlets
 from psygnal import Signal
 
 from cellier.gui._appearance_fields import VisualIdGroup
 from cellier.gui._loading import LOADING_TITLE, IndicatorState, LoadingIndicatorModel
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 
 if TYPE_CHECKING:
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 _STATIC = Path(__file__).parent / "static"
 
 
-class AnywidgetLoadingIndicator(VisualIdGroup, anywidget.AnyWidget):
+class AnywidgetLoadingIndicator(VisualIdGroup, CellierAnyWidget):
     """How far a multiscale visual's data has loaded.
 
     Mirrors ``QtLoadingIndicator``: a bar of target chunks resident over

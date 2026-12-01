@@ -6,12 +6,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-import anywidget
 import traitlets
 from psygnal import Signal
 
 from cellier.events import AABBChangedEvent, AABBUpdateEvent, SubscriptionSpec
 from cellier.gui._appearance_fields import VisualIdGroup
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 
 if TYPE_CHECKING:
@@ -23,7 +23,7 @@ _STATIC = Path(__file__).parent / "static"
 _FIELDS = ("enabled", "line_width", "color")
 
 
-class AnywidgetAABBWidget(VisualIdGroup, anywidget.AnyWidget):
+class AnywidgetAABBWidget(VisualIdGroup, CellierAnyWidget):
     """Bidirectional AABB parameter controls wired to the event bus.
 
     Mirrors ``QtAABBWidget``: an *enabled* checkbox, a *line_width* number

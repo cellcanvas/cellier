@@ -12,12 +12,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-import anywidget
 import traitlets
 from psygnal import Signal
 
 from cellier.gui._appearance_fields import VisualIdGroup
 from cellier.gui._render_planes import RENDER_PLANES_TITLE, RenderPlanesEditor
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 
 if TYPE_CHECKING:
@@ -37,7 +37,7 @@ def _pair(value: Any, size: int) -> list | None:
     return list(value)
 
 
-class AnywidgetRenderPlanesControls(VisualIdGroup, anywidget.AnyWidget):
+class AnywidgetRenderPlanesControls(VisualIdGroup, CellierAnyWidget):
     """A visual's render planes: one row per plane, and an add button.
 
     The planes a visual in the ``"plane"`` render mode draws its data on.

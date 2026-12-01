@@ -262,13 +262,15 @@ class QtImageControls(VisualIdGroup):
         from qtpy.QtWidgets import QCheckBox, QComboBox
 
         shared = values["shared"]
-        if "visible" in self._fields:
+        for field in ("visible", "depth_write"):
+            if field not in self._fields:
+                continue
             box = QCheckBox()
-            box.setChecked(shared["visible"])
-            box.toggled.connect(lambda v: self._emit("shared", "visible", bool(v)))
-            self._appliers[("shared", None, "visible")] = _checkbox_applier(box)
-            self._controls[("shared", None, "visible")] = box
-            layout.addRow(FIELD_LABELS["visible"], box)
+            box.setChecked(shared[field])
+            box.toggled.connect(lambda v, f=field: self._emit("shared", f, bool(v)))
+            self._appliers[("shared", None, field)] = _checkbox_applier(box)
+            self._controls[("shared", None, field)] = box
+            layout.addRow(FIELD_LABELS[field], box)
 
         for field, choices in (
             ("transparency_mode", values["transparency_modes"]),

@@ -21,7 +21,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 from uuid import uuid4
 
-import anywidget
 import traitlets
 from psygnal import Signal
 
@@ -35,6 +34,7 @@ from cellier.gui._render_controls import (
     render_config_path,
     with_api_path,
 )
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 
 if TYPE_CHECKING:
@@ -79,7 +79,7 @@ def _read_dotted(model: Any, field: str) -> Any:
     return target
 
 
-class AnywidgetRenderConfigPanel(anywidget.AnyWidget):
+class AnywidgetRenderConfigPanel(CellierAnyWidget):
     """Base for a notebook panel driving one section of the render config.
 
     Subclasses set `section` and pass the live config section to

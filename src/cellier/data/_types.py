@@ -5,6 +5,8 @@ from typing import Union
 from pydantic import Field
 from typing_extensions import Annotated
 
+from cellier.data.gaussian_splat._memory_store import GaussianSplatMemoryStore
+from cellier.data.gaussian_splat._parquet_store import GaussianSplatParquetStore
 from cellier.data.graph._graph_memory_store import GraphMemoryStore
 from cellier.data.image._image_memory_store import ImageMemoryStore
 from cellier.data.image._ome_zarr_image_store import OMEZarrImageDataStore
@@ -28,6 +30,8 @@ DataStoreType = Annotated[
         MeshMemoryStore,
         MultiscaleMeshStore,
         GraphMemoryStore,
+        GaussianSplatMemoryStore,
+        GaussianSplatParquetStore,
     ],
     Field(discriminator="store_type"),
 ]

@@ -26,10 +26,11 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
     from uuid import UUID
 
-#: Shared-section fields, in display order.  The projection rows are shown
-#: only when the field list names them.
+#: Shared-section fields, in display order.  The depth row and the projection
+#: rows are shown only when the field list names them.
 SHARED_FIELDS: tuple[str, ...] = (
     "visible",
+    "depth_write",
     "transparency_mode",
     "interpolation",
     "target_bricks",
@@ -155,6 +156,7 @@ INBOUND_EVENT_TYPES: tuple[type, ...] = (
 
 FIELD_LABELS: dict[str, str] = {
     "visible": "Visible",
+    "depth_write": "Writes depth",
     "transparency_mode": "Blending",
     "interpolation": "Interpolation",
     "target_bricks": "Load bricks",
@@ -480,6 +482,9 @@ def image_control_values(
         ),
         "interpolation": appearance.interpolation,
     }
+    if "depth_write" in fields:
+        # Only when asked for, so a control without the row is unchanged.
+        shared["depth_write"] = bool(appearance.depth_write)
     if multiscale:
         shared["attenuation"] = float(appearance.attenuation)
     if hasattr(appearance, "target_bricks"):

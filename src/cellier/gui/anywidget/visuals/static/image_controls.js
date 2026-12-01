@@ -13,6 +13,7 @@ const THROTTLE_MS = 50;
 
 const LABELS = {
   visible: "Visible",
+  depth_write: "Writes depth",
   transparency_mode: "Blending",
   interpolation: "Interpolation",
   target_bricks: "Load bricks",
@@ -406,10 +407,11 @@ function render({ model, el }) {
     const shared = model.get("shared") || {};
     const sharedBox = document.createElement("div");
     sharedBox.className = "cellier-image-shared";
-    if (fieldsOn.includes("visible")) {
-      const c = makeCheckbox(shared.visible, (v) => write("shared", null, "visible", v));
-      controls["shared||visible"] = c;
-      row(sharedBox, "visible", c);
+    for (const field of ["visible", "depth_write"]) {
+      if (!fieldsOn.includes(field)) continue;
+      const c = makeCheckbox(shared[field], (v) => write("shared", null, field, v));
+      controls["shared||" + field] = c;
+      row(sharedBox, field, c);
     }
     for (const [field, options] of [
       ["transparency_mode", model.get("transparency_modes")],

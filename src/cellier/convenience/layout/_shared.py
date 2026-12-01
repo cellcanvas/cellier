@@ -15,6 +15,7 @@ from cellier.convenience.gui._controls_config import (
     ClippingPlanesControl,
     DatasetInfoControl,
     FieldControls,
+    GaussianSplatControl,
     ImageControl,
     LevelOfDetailControl,
     LoadingConfigControl,
@@ -29,6 +30,10 @@ from cellier.convenience.gui._controls_config import (
 from cellier.gui._clipping_planes import (
     CLIPPING_PLANES_TITLE,
     get_clipping_planes_data_from_visual,
+)
+from cellier.gui._gaussian_splat_controls import (
+    GAUSSIAN_SPLAT_TITLE,
+    GaussianSplatControlsModel,
 )
 from cellier.gui._level_of_detail import (
     LEVEL_OF_DETAIL_TITLE,
@@ -62,7 +67,8 @@ class ControlSpec:
     Parameters
     ----------
     kind : str
-        Which control to build: ``image``, ``level_of_detail``, ``aabb``,
+        Which control to build: ``image``, ``gaussian_splat``,
+        ``level_of_detail``, ``aabb``,
         ``loading``, ``loading_config``, ``mesh_section``,
         ``clipping_planes``, ``render_planes``, ``lod_config``,
         ``dataset_info``, or the kind of a single-field control such as
@@ -104,6 +110,7 @@ class AppearanceSpecs(NamedTuple):
 
 _CONTROL_TITLES = {
     "image": "Image",
+    "gaussian_splat": GAUSSIAN_SPLAT_TITLE,
     "level_of_detail": LEVEL_OF_DETAIL_TITLE,
     "aabb": "Bounding box",
     "trail": "Trail",
@@ -169,13 +176,13 @@ _IMAGE_FIELD_ORDER = tuple(
 _FIELD_CONTROL_KINDS = {
     field: kind
     for visual_kind, fields in FIELD_KINDS.items()
-    if visual_kind not in _IMAGE_KINDS
+    if visual_kind not in (*_IMAGE_KINDS, "gaussian_splat")
     for field, kind in fields.items()
 }
 """Field name to control kind, for the single-field controls.
 
-An image's fields are not here: they are all drawn by the image control,
-and ``render_mode`` would collide with the labels field of that name.
+The fields of images and localizations are not here: one control draws them
+all, and their names would collide with the fields of other kinds.
 """
 
 
@@ -350,6 +357,35 @@ def _image_specs(
                 threshold_range=item.threshold_range,
                 thickness_range=item.thickness_range,
             ),
+        )
+    ]
+
+
+def _gaussian_splat_specs(
+    item: GaussianSplatControl,
+    visual: object,
+    store: object,
+    palette: object,
+    skipped: list,
+) -> list[ControlSpec]:
+    """The one Gaussian splat control, showing the rows *item* names."""
+    if store is None:
+        return []
+    return [
+        ControlSpec(
+            "gaussian_splat",
+            _CONTROL_TITLES["gaussian_splat"],
+            {
+                "model": GaussianSplatControlsModel(
+                    visual,
+                    store,
+                    fields=item.fields,
+                    limits_range=item.limits_range,
+                    channel_labels=item.channel_labels,
+                    decimals=item.decimals,
+                    fit_percentile=item.fit_percentile,
+                )
+            },
         )
     ]
 
@@ -775,6 +811,7 @@ def _masked_dataset_info_specs(
 
 _SPEC_BUILDERS: dict[type[Control], Callable[..., list[ControlSpec]]] = {
     ImageControl: _image_specs,
+    GaussianSplatControl: _gaussian_splat_specs,
     FieldControls: _field_specs,
     LevelOfDetailControl: _level_of_detail_specs,
     BoundingBoxControl: _aabb_specs,

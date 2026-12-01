@@ -8,6 +8,15 @@ from cellier.visuals._canvas_overlay import (
     DrawStatusOverlay,
 )
 from cellier.visuals._clipping import ClippingPlane
+from cellier.visuals._gaussian_splat import (
+    GaussianSplatAppearance,
+    GaussianSplatBox,
+    GaussianSplatChannelAppearance,
+    GaussianSplatHighlight,
+    GaussianSplatRenderConfig,
+    GaussianSplatSphere,
+    GaussianSplatVisual,
+)
 from cellier.visuals._graph_memory import (
     GraphAppearance,
     GraphVisual,
@@ -83,6 +92,13 @@ __all__ = [
     "CenteredAxes2DAppearance",
     "ClippingPlane",
     "DrawStatusOverlay",
+    "GaussianSplatAppearance",
+    "GaussianSplatBox",
+    "GaussianSplatChannelAppearance",
+    "GaussianSplatHighlight",
+    "GaussianSplatRenderConfig",
+    "GaussianSplatSphere",
+    "GaussianSplatVisual",
     "GeometryLodConfig",
     "GraphAppearance",
     "GraphVisual",

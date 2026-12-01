@@ -168,6 +168,30 @@ async def test_overlapping_3d_channels_stop_writing_depth(
     assert gfx_visual.slots[index].material_3d.depth_write is True
 
 
+async def test_changing_depth_write_never_turns_it_on_for_overlapping_channels(
+    controller, reslice, czyx_store
+):
+    """The field acts on a single drawn volume, and off always wins."""
+    scene, visual, gfx_visual = _add(controller, czyx_store, dim="3d", force_level=1)
+    await reslice(controller, scene.id)
+
+    def written():
+        return [
+            gfx_visual.slots[index].material_3d.depth_write
+            for index in gfx_visual._drawn.values()
+        ]
+
+    for value in (False, True):
+        controller.update_appearance_field(visual.id, "depth_write", value)
+        assert written() == [False, False]
+
+    visual.channels[1].visible = False
+    await reslice(controller, scene.id)
+    for value in (False, True):
+        controller.update_appearance_field(visual.id, "depth_write", value)
+        assert written() == [value]
+
+
 async def test_a_hidden_channel_is_not_drawn(
     controller, reslice, render_scene, czyx_store
 ):

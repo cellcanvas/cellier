@@ -34,6 +34,19 @@ def _qt_image(spec, visual_ids, controller):
     )
 
 
+def _qt_gaussian_splat(spec, visual_ids, controller):
+    from cellier.gui._mesh_section import section_display_seed
+    from cellier.gui.qt.visuals import QtGaussianSplatControls
+
+    # Seeded now and then followed: DimsChangedEvent fires only on a change.
+    return QtGaussianSplatControls(
+        visual_ids,
+        spec.values["model"],
+        title=spec.title,
+        displayed_dimensions=section_display_seed(controller, visual_ids),
+    )
+
+
 def _qt_level_of_detail(spec, visual_ids, controller):
     from cellier.gui._image_controls import display_seed
     from cellier.gui.qt.visuals import QtLevelOfDetailControls
@@ -229,6 +242,7 @@ def _qt_trail(spec, visual_ids, controller):
 
 QT_BUILDERS = {
     "image": _qt_image,
+    "gaussian_splat": _qt_gaussian_splat,
     "level_of_detail": _qt_level_of_detail,
     "trail": _qt_trail,
     "aabb": _qt_aabb,

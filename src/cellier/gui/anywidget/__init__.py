@@ -13,6 +13,7 @@ from cellier.gui.anywidget._dataset_info import (
     dataset_info_from_path,
 )
 from cellier.gui.anywidget._dims_panel import AnywidgetDimsPanel
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget.render import (
     AnywidgetAmbientOcclusionControls,
     AnywidgetOutlineControls,
@@ -29,6 +30,7 @@ __all__ = [
     "AnywidgetRenderConfigPanel",
     "AnywidgetSlot",
     "AnywidgetTemporalControls",
+    "CellierAnyWidget",
     "DatasetInfo",
     "MatrixSection",
     "RowSection",

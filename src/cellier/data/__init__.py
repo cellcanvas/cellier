@@ -3,6 +3,20 @@
 from cellier.data._base_data_store import BaseDataStore
 from cellier.data._dataset_info import DatasetInfo, MatrixSection, RowSection
 from cellier.data._types import DataStoreType
+from cellier.data.gaussian_splat import (
+    ChannelColumn,
+    DownsampledAxis,
+    GaussianSplatBrickTable,
+    GaussianSplatDeclaration,
+    GaussianSplatMemoryStore,
+    GaussianSplatPage,
+    GaussianSplatPageRequest,
+    GaussianSplatParquetStore,
+    SlicedAxis,
+    build_levels,
+    estimate_contrast_limits,
+    estimate_levels,
+)
 from cellier.data.graph._graph_memory_store import GraphMemoryStore
 from cellier.data.graph._graph_requests import GraphData, GraphSliceRequest
 from cellier.data.image._image_memory_store import ImageMemoryStore
@@ -21,9 +35,17 @@ from cellier.data.points._points_requests import PointsData, PointsSliceRequest
 
 __all__ = [
     "BaseDataStore",
+    "ChannelColumn",
     "ChunkRequest",
     "DataStoreType",
     "DatasetInfo",
+    "DownsampledAxis",
+    "GaussianSplatBrickTable",
+    "GaussianSplatDeclaration",
+    "GaussianSplatMemoryStore",
+    "GaussianSplatPage",
+    "GaussianSplatPageRequest",
+    "GaussianSplatParquetStore",
     "GraphData",
     "GraphMemoryStore",
     "GraphSliceRequest",
@@ -45,4 +67,8 @@ __all__ = [
     "PointsMemoryStore",
     "PointsSliceRequest",
     "RowSection",
+    "SlicedAxis",
+    "build_levels",
+    "estimate_contrast_limits",
+    "estimate_levels",
 ]

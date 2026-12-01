@@ -41,7 +41,8 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from psygnal import Signal
-from qtpy.QtCore import QEvent, QObject, Qt, QTimer
+from qtpy.QtCore import QEvent, QObject, QSize, Qt, QTimer
+from qtpy.QtGui import QFontMetrics
 from qtpy.QtWidgets import (
     QDoubleSpinBox,
     QFormLayout,
@@ -70,6 +71,7 @@ from cellier.gui._axis_values import (
 from cellier.gui._constants import DIMS_SLIDER_THROTTLE_MS
 from cellier.gui._dims import DisplayedAxesMemory, scene_toggle_axes, thickness_axes
 from cellier.gui._dims import initial_slice_indices as seed_slice_indices
+from cellier.gui._image_controls import MIN_TRACK_WIDTH_PX
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
@@ -79,6 +81,13 @@ if TYPE_CHECKING:
 #: Decimals a thickness box shows on a discrete axis, which has no
 #: ``decimals`` of its own.
 THICKNESS_DECIMALS: int = 3
+
+#: Room a readout needs around its digits: the line edit's margins and cursor.
+READOUT_PADDING_PX: int = 12
+
+#: Widest a thickness box gets.  Its range has no useful upper bound, and Qt
+#: sizes a spin box to its widest value.
+THICKNESS_BOX_WIDTH_PX: int = 90
 
 #: Styles the continuous sliders only.  A styled groove stops Qt drawing
 #: native tick marks, and a discrete axis's integer slider relies on those
@@ -141,6 +150,35 @@ _ARROW_KEY_DIRECTIONS = {
     Qt.Key.Key_Down: -1,
 }
 _PAGE_KEY_DIRECTIONS = {Qt.Key.Key_PageUp: 1, Qt.Key.Key_PageDown: -1}
+
+
+def _fit_readout(slider: QLabeledDoubleSlider, decimals: int) -> None:
+    """Size *slider*'s readout to the digits it shows.
+
+    superqt sizes the readout to ``str(minimum)`` and ``str(maximum)``, not to
+    the decimals it draws.  A measured extent such as ``1901.9959716796875``
+    then takes the row and leaves no track to drag on, and ``33802.0`` leaves
+    no room for ``33389.78``.  The track keeps `MIN_TRACK_WIDTH_PX`.
+    """
+    inner = slider.findChild(QSlider)
+    inner.setMinimumWidth(MIN_TRACK_WIDTH_PX)
+    label = getattr(slider, "_label", None)
+    if not hasattr(label, "_get_size"):  # an older superqt sizes it to its text
+        return
+    ends = (slider.minimum(), slider.maximum())
+    texts = [
+        "".join("8" if c.isdigit() else c for c in f"{v:.{decimals}f}") for v in ends
+    ]
+
+    def size() -> QSize:
+        metrics = QFontMetrics(label.font())
+        width = max(metrics.horizontalAdvance(text) for text in texts)
+        return QSize(width + READOUT_PADDING_PX, label.sizeHint().height())
+
+    # superqt asks for the size again whenever the readout is shown, so a
+    # fixed width set here would not last.
+    label._get_size = size
+    label._update_size()
 
 
 class _ThicknessSpinBox(QDoubleSpinBox):
@@ -384,6 +422,7 @@ class QtDimsControl:
                 # rounded to the previous precision.
                 sld.setDecimals(spec.decimals)
                 sld.setRange(spec.min, spec.max)
+                _fit_readout(sld, spec.decimals)
                 sld.setValue(_initial.get(axis, spec.min))
                 # One wheel notch scrolls 3 single steps, capped at the page
                 # step; equal steps make a notch one step_size, as on a
@@ -604,6 +643,7 @@ class QtDimsControl:
         box = _ThicknessSpinBox()
         box.setDecimals(decimals)
         box.setRange(0.0, 1e9)
+        box.setMaximumWidth(THICKNESS_BOX_WIDTH_PX)
         box.setSingleStep(step)
         box.setValue(float(value))
         # A value typed in is submitted once, when editing finishes.

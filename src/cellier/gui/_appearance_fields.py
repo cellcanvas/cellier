@@ -159,7 +159,7 @@ class VisualIdGroup:
 
     Mix in **before** the toolkit base so the plain-``object`` MRO stays first:
 
-        class AnywidgetAABBWidget(VisualIdGroup, anywidget.AnyWidget): ...
+        class AnywidgetAABBWidget(VisualIdGroup, CellierAnyWidget): ...
     """
 
     _visual_ids: tuple[UUID, ...]

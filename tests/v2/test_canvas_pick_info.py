@@ -61,7 +61,7 @@ def test_canvas_pick_info_reports_only_the_hit() -> None:
 def test_every_pick_event_shares_the_mouse_context_fields() -> None:
     """The pick events differ only in ``pick_info``.
 
-    Seven: one per visual family, the MaskedImage's included.
+    Eight: one per visual family, the MaskedImage's included.
     """
     expected = (
         "source_id",
@@ -77,7 +77,7 @@ def test_every_pick_event_shares_the_mouse_context_fields() -> None:
         "gesture_id",
         "pick_info",
     )
-    assert len(PICK_EVENT_TYPES) == 7
+    assert len(PICK_EVENT_TYPES) == 8
     for event_type in PICK_EVENT_TYPES:
         assert event_type._fields == expected, event_type.__name__
 

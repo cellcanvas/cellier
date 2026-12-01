@@ -33,6 +33,19 @@ def _any_image(spec: ControlSpec, visual_ids, controller=None):
     )
 
 
+def _any_gaussian_splat(spec: ControlSpec, visual_ids, controller=None):
+    from cellier.gui._mesh_section import section_display_seed
+    from cellier.gui.anywidget.visuals import AnywidgetGaussianSplatControls
+
+    # Seeded now and then followed: DimsChangedEvent fires only on a change.
+    return AnywidgetGaussianSplatControls(
+        visual_ids,
+        spec.values["model"],
+        title=spec.title,
+        displayed_dimensions=section_display_seed(controller, visual_ids),
+    )
+
+
 def _any_level_of_detail(spec: ControlSpec, visual_ids, controller=None):
     from cellier.gui._image_controls import display_seed
     from cellier.gui.anywidget.visuals import AnywidgetLevelOfDetailControls
@@ -221,6 +234,7 @@ def _any_trail(spec: ControlSpec, visual_ids, controller=None):
 
 ANYWIDGET_BUILDERS = {
     "image": _any_image,
+    "gaussian_splat": _any_gaussian_splat,
     "level_of_detail": _any_level_of_detail,
     "trail": _any_trail,
     "aabb": _any_aabb,

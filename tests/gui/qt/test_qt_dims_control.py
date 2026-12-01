@@ -215,3 +215,54 @@ def test_a_continuous_axis_shows_its_configured_decimals(qtbot):
     qtbot.addWidget(control.widget)
     assert control._sliders[0].decimals() == 0
     assert control._sliders[1].decimals() == 2
+
+
+def test_a_long_measured_extent_leaves_a_track_to_drag(qtbot):
+    """The readout takes the room of the digits it shows, not of the range's."""
+    from qtpy.QtGui import QFontMetrics
+    from qtpy.QtWidgets import QLineEdit, QSlider
+
+    _controller, scene = _make_controller_with_scene(dim="2d")
+    control = QtDimsControl(
+        scene_id=scene.id,
+        axis_values={0: ContinuousAxisValues(min=0, max=1901.9959716796875)},
+        axis_labels={0: "z"},
+        initial_slice_indices={0: 0.0},
+        initial_displayed_axes=(1, 2),
+    )
+    qtbot.addWidget(control.widget)
+    control.widget.resize(180, 60)
+    control.widget.show()
+    qtbot.waitExposed(control.widget)
+
+    slider = control._sliders[0]
+    assert slider.findChild(QSlider).width() >= 100
+    readout = slider.findChild(QLineEdit)
+    slider.setValue(1888.88)
+    assert readout.text() == "1888.88"
+    text_width = QFontMetrics(readout.font()).horizontalAdvance(readout.text())
+    assert text_width < readout.width() < 2 * text_width
+
+
+def test_the_readout_has_room_for_decimals_the_range_does_not_spell(qtbot):
+    from qtpy.QtGui import QFontMetrics
+    from qtpy.QtWidgets import QLineEdit
+
+    _controller, scene = _make_controller_with_scene(dim="2d")
+    control = QtDimsControl(
+        scene_id=scene.id,
+        axis_values={0: ContinuousAxisValues(min=0, max=9, decimals=6)},
+        axis_labels={0: "z"},
+        initial_slice_indices={0: 0.0},
+        initial_displayed_axes=(1, 2),
+    )
+    qtbot.addWidget(control.widget)
+    control.widget.show()
+    qtbot.waitExposed(control.widget)
+
+    slider = control._sliders[0]
+    slider.setValue(8.888888)
+    readout = slider.findChild(QLineEdit)
+    assert readout.text() == "8.888888"
+    text_width = QFontMetrics(readout.font()).horizontalAdvance(readout.text())
+    assert text_width < readout.width()

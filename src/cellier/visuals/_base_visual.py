@@ -92,7 +92,11 @@ class BaseDrawAppearance(CellierEventedModel):
     depth_test : bool
         Whether the material tests against the depth buffer.
     depth_write : bool
-        Whether the material writes to the depth buffer.
+        Whether the material writes to the depth buffer, and so hides what
+        is drawn after it and behind it.  Default True.  A maximum-intensity
+        image writes the depth of the brightest voxel of each ray, so it cuts
+        away parts of points, meshes and other objects inside its volume that
+        are drawn after it; set False to keep them whole.
     depth_compare : str
         The depth comparison.
     transparency_mode : str

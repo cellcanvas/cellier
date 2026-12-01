@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 from uuid import uuid4
 
-import anywidget
 import traitlets
 from psygnal import Signal
 
@@ -25,6 +24,7 @@ from cellier.gui._mesh_section import (
     SectionVisibility,
     mesh_section_fields,
 )
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 from cellier.gui.anywidget.visuals._base import (
     AnywidgetChoice,
@@ -136,7 +136,7 @@ class AnywidgetFlatShadingToggle(AnywidgetToggle):
     _default_value: ClassVar[bool] = False
 
 
-class AnywidgetMeshSectionControls(VisualIdGroup, anywidget.AnyWidget):
+class AnywidgetMeshSectionControls(VisualIdGroup, CellierAnyWidget):
     """How a mesh is drawn in a 2D view: every ``MeshSectionConfig`` field.
 
     The notebook counterpart of `cellier.gui.qt.visuals.QtMeshSectionControls`: one

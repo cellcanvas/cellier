@@ -399,7 +399,7 @@ class VisualRenderUpdateEvent(NamedTuple):
 class LoadingConfigUpdateEvent(NamedTuple):
     """Request to set one ``ProgressiveLoadingConfig`` field of a visual.
 
-    Only multiscale image and labels visuals load progressively
+    Only image, labels and Gaussian splat visuals load progressively
     (``render_config.loading``).  Handled by
     `CellierController.set_loading_config`, which merges the field into the
     visual's config, validates the result and emits
@@ -570,6 +570,52 @@ class TrailUpdateEvent(NamedTuple):
     config: Any
 
 
+class GaussianSplatHighlightUpdateEvent(NamedTuple):
+    """Request to replace a Gaussian splat visual's highlight.
+
+    Handled by `CellierController.set_gaussian_splat_highlight`, which emits
+    ``GaussianSplatHighlightChangedEvent``.
+
+    Attributes
+    ----------
+    source_id : UUID
+        The id of whoever makes the request: a widget passes its
+        ``widget_id``.  The changed event the request causes carries it, so
+        the sender can recognise its own edit and ignore it.
+    visual_id : UUID
+        The Gaussian splat visual to change.
+    highlight : GaussianSplatHighlight or None
+        The complete new highlight; ``None`` removes it.
+    """
+
+    source_id: UUID
+    visual_id: UUID
+    highlight: Any
+
+
+class GaussianSplatContrastFitUpdateEvent(NamedTuple):
+    """Request to set contrast limits from what is drawn now.
+
+    Handled by `CellierController.fit_gaussian_splat_contrast`.  The changed
+    events it causes carry the controller's id, not ``source_id``: the sender
+    does not know the new limits and has to show them.
+
+    Attributes
+    ----------
+    source_id : UUID
+        The id of whoever makes the request.
+    visual_ids : tuple[UUID, ...]
+        Gaussian splat visuals that share their channels.  They get the same
+        limits, measured over all their canvases together.
+    percentile : float
+        The percentile of the lit pixels that becomes the upper limit.
+    """
+
+    source_id: UUID
+    visual_ids: tuple[UUID, ...]
+    percentile: float
+
+
 CellierUpdateEventTypes = (
     AppearanceUpdateEvent
     | DimsUpdateEvent
@@ -590,6 +636,8 @@ CellierUpdateEventTypes = (
     | RenderPlanesUpdateEvent
     | PlaneGizmoUpdateEvent
     | TrailUpdateEvent
+    | GaussianSplatHighlightUpdateEvent
+    | GaussianSplatContrastFitUpdateEvent
 )
 
 

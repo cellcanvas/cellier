@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-import anywidget
 import traitlets
 from psygnal import Signal
 
@@ -19,6 +18,7 @@ from cellier.gui._trail import (
     TRAIL_TOOLTIPS,
     enabled_label,
 )
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 from cellier.visuals._graph_memory import TrailConfig
 
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 _STATIC = Path(__file__).parent / "static"
 
 
-class AnywidgetTrailControls(VisualIdGroup, anywidget.AnyWidget):
+class AnywidgetTrailControls(VisualIdGroup, CellierAnyWidget):
     """Trail-window controls for one or more data axes of a graph visual.
 
     Mirrors ``QtTrailControls``: per offered axis, whether it has a window,

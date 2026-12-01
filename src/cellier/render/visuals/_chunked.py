@@ -8,7 +8,7 @@ planner never touches the atlas or the LUT (invariant 10).
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 
@@ -234,6 +234,106 @@ def max_target_bricks(
     return available - min(estimate, stage_cap, available)
 
 
+class FittedClasses(NamedTuple):
+    """The bricks a cache has room for, per class and in load order.
+
+    Attributes
+    ----------
+    always, backstop, target : np.ndarray
+        Brick ids.  ``target`` leaves out those a class before it holds.
+    stages : list of (int, np.ndarray)
+        The same per intermediate stage, with its offset.
+    target_overlap : np.ndarray
+        The target's ids that a class before it holds.
+    n_truncated_backstop, n_truncated_stages, n_truncated_target : int
+        Slots' worth of bricks dropped.
+    """
+
+    always: np.ndarray
+    backstop: np.ndarray
+    stages: list[tuple[int, np.ndarray]]
+    target: np.ndarray
+    target_overlap: np.ndarray
+    n_truncated_backstop: int
+    n_truncated_stages: int
+    n_truncated_target: int
+
+
+def _one_slot_each(ids: np.ndarray) -> np.ndarray:
+    return np.ones(len(ids), np.int64)
+
+
+def fit_classes(
+    backstop: np.ndarray,
+    stages: list[tuple[int, np.ndarray]],
+    target: np.ndarray,
+    *,
+    budget: int,
+    backstop_cap: int,
+    stage_cap: int,
+    always: np.ndarray | None = None,
+    size_of: Callable[[np.ndarray], np.ndarray] = _one_slot_each,
+) -> FittedClasses:
+    """Fit the request classes of one plan into a cache.
+
+    1. *always* is taken first, under the budget alone;
+    2. the backstop is truncated to *backstop_cap* and to the room left;
+    3. each stage, in the order given, less the bricks already taken, is
+       truncated to what is left of *stage_cap* (one cap for all of them) and
+       of the budget;
+    4. a target brick already taken stays in the class that took it, so it
+       appears once;
+    5. the target is truncated to the room left.
+
+    Every class is given in load order, and a class that outgrows its room
+    keeps its first bricks.
+
+    Parameters
+    ----------
+    backstop, target, always : np.ndarray
+        ``int64`` brick ids, each unique within its class.
+    stages : list of (int, np.ndarray)
+        ``(offset, brick ids)``, coarse to fine.
+    budget : int
+        Slots in all.
+    backstop_cap, stage_cap : int
+        Slots for the backstop, and for all the stages together.
+    size_of : Callable
+        Ids to the slots each takes; one each by default.
+
+    Returns
+    -------
+    FittedClasses
+    """
+    empty = np.empty(0, np.int64)
+
+    def cut(ids, room):
+        kept = ids[np.cumsum(size_of(ids)) <= room]
+        return kept, int(size_of(kept).sum()), int(size_of(ids[len(kept) :]).sum())
+
+    always, used, _ = cut(empty if always is None else always, budget)
+    room = budget - used
+    backstop = backstop[~np.isin(backstop, always)] if len(always) else backstop
+    backstop, used, cut_backstop = cut(backstop, min(max(0, backstop_cap), room))
+    room -= used
+    taken = np.concatenate([always, backstop])
+    fitted, cut_stages = [], 0
+    stage_room = min(stage_cap, room)
+    for offset, ids in stages:
+        ids, used, dropped = cut(ids[~np.isin(ids, taken)], stage_room)
+        stage_room -= used
+        room -= used
+        cut_stages += dropped
+        fitted.append((offset, ids))
+        taken = np.concatenate([taken, ids])
+    again = np.isin(target, taken) if len(taken) else np.zeros(len(target), bool)
+    target, overlap = target[~again], target[again]
+    target, _, cut_target = cut(target, room)
+    return FittedClasses(
+        always, backstop, fitted, target, overlap, cut_backstop, cut_stages, cut_target
+    )
+
+
 def desired_bricks(
     planner: MultiscaleRegionPlanner,
     residency: ImageResidency3D | ImageResidency2D,
@@ -292,52 +392,55 @@ def desired_bricks(
     b_keys, b_sids = _pack(planner, residency, backstop_arr, fill)
     t_keys, t_sids = _pack(planner, residency, target_arr, fill)
 
-    n_backstop = min(len(b_keys), max(0, int(backstop_cap)), budget)
-    truncated_backstop = len(b_keys) - n_backstop
-    b_keys, b_sids = b_keys[:n_backstop], b_sids[:n_backstop]
-
-    blocks = [(b_keys, b_sids, int(ChunkClass.BACKSTOP))]
-    taken = b_keys
-    truncated_intermediate = 0
+    # Slice ids travel with their keys.
+    slice_id_of = [(b_keys, b_sids), (t_keys, t_sids)]
+    stages = []
     offsets = () if loading is None else loading.intermediate_offsets
     if offsets and target_arr is not None and len(target_arr):
         grid, spans, counts = residency.brick_rule()
         # From the config and not the backstop array: an empty backstop must
         # not let a stage be planned at the backstop's level.
         top_level = backstop_level(loading, len(spans))
-        stage_bricks_available = min(
-            intermediate_cap(loading, residency.n_slots), budget - n_backstop
-        )
         for offset in offsets:
             stage_arr = intermediate_bricks(
                 target_arr, offset, top_level, grid, spans, counts
             )
             s_keys, s_sids = _pack(planner, residency, stage_arr, fill)
-            new = ~np.isin(s_keys, taken)
-            s_keys, s_sids = s_keys[new], s_sids[new]
-            truncated_intermediate += max(0, len(s_keys) - stage_bricks_available)
-            s_keys = s_keys[:stage_bricks_available]
-            s_sids = s_sids[:stage_bricks_available]
-            stage_bricks_available -= len(s_keys)
-            blocks.append((s_keys, s_sids, int(offset)))
-            taken = np.concatenate([taken, s_keys])
+            stages.append((int(offset), s_keys))
+            slice_id_of.append((s_keys, s_sids))
 
-    if len(taken):
-        target_only = ~np.isin(t_keys, taken)
-        t_keys, t_sids = t_keys[target_only], t_sids[target_only]
-    target_bricks_available = budget - len(taken)
-    truncated_target = max(0, len(t_keys) - target_bricks_available)
-    if truncated_target:
+    fitted = fit_classes(
+        b_keys,
+        stages,
+        t_keys,
+        budget=budget,
+        backstop_cap=int(backstop_cap),
+        stage_cap=(
+            0 if loading is None else intermediate_cap(loading, residency.n_slots)
+        ),
+    )
+    if fitted.n_truncated_target:
         _PERF_LOGGER.warning(
             "budget_exceeded  required=%d  budget=%d  dropped=%d  "
             "(consider larger cache or tighter LOD thresholds)",
-            len(t_keys),
-            target_bricks_available,
-            truncated_target,
+            len(fitted.target) + fitted.n_truncated_target,
+            len(fitted.target),
+            fitted.n_truncated_target,
         )
-        t_keys = t_keys[:target_bricks_available]
-        t_sids = t_sids[:target_bricks_available]
-    blocks.append((t_keys, t_sids, int(ChunkClass.TARGET)))
+    blocks = [
+        (fitted.backstop, int(ChunkClass.BACKSTOP)),
+        *((keys, offset) for offset, keys in fitted.stages),
+        (fitted.target, int(ChunkClass.TARGET)),
+    ]
+    all_keys = np.concatenate([keys for keys, _ in slice_id_of])
+    all_sids = np.concatenate([sids for _, sids in slice_id_of])
+    order = np.argsort(all_keys, kind="stable")
+    keys = np.concatenate([keys for keys, _ in blocks])
+    slice_ids = (
+        all_sids[order][np.searchsorted(all_keys[order], keys)]
+        if len(keys)
+        else np.zeros(0, np.int32)
+    )
 
     if isinstance(residency, ImageResidency2D):
         # After every _pack: the planned levels' selections are interned.
@@ -345,16 +448,16 @@ def desired_bricks(
 
     return DesiredSet(
         cache_id=residency.cache_id,
-        keys=np.concatenate([keys for keys, _, _ in blocks]),
+        keys=keys,
         cls=np.concatenate(
-            [np.full(len(keys), cls, dtype=np.uint8) for keys, _, cls in blocks]
+            [np.full(len(keys), cls, dtype=np.uint8) for keys, cls in blocks]
         ),
-        slice_ids=np.concatenate([sids for _, sids, _ in blocks]),
+        slice_ids=slice_ids,
         build_request=residency.build_request,
         store=None,
-        n_truncated_target=int(truncated_target),
-        n_truncated_backstop=int(truncated_backstop),
-        n_truncated_intermediate=int(truncated_intermediate),
+        n_truncated_target=fitted.n_truncated_target,
+        n_truncated_backstop=fitted.n_truncated_backstop,
+        n_truncated_intermediate=fitted.n_truncated_stages,
         intermediate_offsets=tuple(int(offset) for offset in offsets),
     )
 
