@@ -16,7 +16,7 @@ Ambient occlusion runs on the finished picture, so it darkens the light of
 splats in front of a surface by that surface's factor, however far in front
 they are.  Excluding the surface from ambient occlusion keeps their light.
 
-Verified against pygfx 0.17.0 / wgpu 0.31.0.
+Verified against pygfx 0.18.0 / wgpu 0.33.0.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ import wgpu
 from pygfx.renderers.wgpu import register_wgpu_render_function
 from pygfx.renderers.wgpu.engine.shared import get_shared
 
+from cellier.render._cellier_blender import get_depth_view
 from cellier.scene.cameras import orbit_distance
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -537,7 +538,7 @@ class SplatStep:
 
         Returns the part of the buffer that holds them.
         """
-        depth = blender.get_texture_view("depth", wgpu.TextureUsage.TEXTURE_BINDING)
+        depth = get_depth_view(blender)
         width, height = blender.size
         n_slots = node.n_slots
         if n_slots > MAX_SPLAT_SLOTS:

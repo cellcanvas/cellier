@@ -28,6 +28,7 @@ from pygfx.renderers.wgpu.engine.effectpasses import NormalPass
 from pygfx.renderers.wgpu.engine.shared import get_shared
 
 from cellier.render._cellier_blender import (
+    DEPTH_TARGET,
     NORMAL_TARGET,
     OUTLINE_ID_TARGET,
     ensure_extra_targets,
@@ -197,9 +198,10 @@ def _read_ao(ssao: SSAOPass, *, blurred: bool = True) -> np.ndarray:
 def _read_depth(renderer: gfx.WgpuRenderer, size: int = SIZE) -> np.ndarray:
     raw = get_shared().device.queue.read_texture(
         {
-            "texture": renderer._blender.get_texture("depth"),
+            "texture": renderer._blender.get_texture(DEPTH_TARGET),
             "mip_level": 0,
             "origin": (0, 0, 0),
+            "aspect": "depth-only",
         },
         {"offset": 0, "bytes_per_row": 4 * size, "rows_per_image": size},
         (size, size, 1),
@@ -239,12 +241,7 @@ def test_pygfx_ssao_coupling_still_valid(offscreen_renderer):
     ``cellier.render.shaders.wgsl.ssao.wgsl`` against the new
     ``NormalPass.wgsl`` and re-run ``scripts/v2/ssao_spike.py``.
     """
-    from pygfx.renderers.wgpu.engine.blender import default_targets
     from rendercanvas.offscreen import RenderCanvas
-
-    depth_format, depth_usage = default_targets["depth"]
-    assert depth_format == wgpu.TextureFormat.depth32float
-    assert depth_usage & wgpu.TextureUsage.TEXTURE_BINDING
 
     assert SSAOPass.USES_DEPTH is True
 
@@ -268,8 +265,11 @@ def test_pygfx_ssao_coupling_still_valid(offscreen_renderer):
     camera.show_object(scene)
     canvas.request_draw(lambda: renderer.render(scene, camera))
     canvas.draw()
+    depth_info = renderer._blender.texture_info[DEPTH_TARGET]
+    assert depth_info["format"] == wgpu.TextureFormat.depth32float
+    assert depth_info["usage"] & wgpu.TextureUsage.TEXTURE_BINDING
     view = renderer._blender.get_texture_view(
-        "depth", wgpu.TextureUsage.TEXTURE_BINDING, create_if_not_exist=False
+        DEPTH_TARGET, wgpu.TextureUsage.TEXTURE_BINDING, create_if_not_exist=False
     )
     assert view is not None
 

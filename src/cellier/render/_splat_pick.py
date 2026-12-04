@@ -4,7 +4,7 @@ Splats write no pick ids: many of them light one pixel.  On demand, the splats
 that can reach the pixel are drawn again with a 1 x 1 scissor, and the
 fragment shader lists them.
 
-Verified against pygfx 0.17.0 / wgpu 0.31.0.
+Verified against pygfx 0.18.0 / wgpu 0.33.0.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import numpy as np
 import wgpu
 from pygfx.renderers.wgpu.engine.shared import get_shared
 
+from cellier.render._cellier_blender import get_depth_view
 from cellier.render._splats import (
     _INSTANCE_LAYOUT,
     SPLAT_PICK_WGSL,
@@ -123,7 +124,7 @@ def rows_at(
         usage=wgpu.TextureUsage.RENDER_ATTACHMENT,
     )
     try:
-        depth = blender.get_texture_view("depth", wgpu.TextureUsage.TEXTURE_BINDING)
+        depth = get_depth_view(blender)
         encoder = device.create_command_encoder()
         render_pass = encoder.begin_render_pass(
             color_attachments=[

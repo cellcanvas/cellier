@@ -6,11 +6,11 @@ method.  Splats (`cellier.render._splats`) need passes of their own between
 those, at their place in that order: `CellierRenderer` cuts the sorted list at
 each splat node and records pygfx's passes and the splat steps in turn.
 
-Coupling: ``_render_recording``, the flat scene's private lists, and the
-blender's clear flags.  ``tests/render/test_splats.py`` draws real frames and
-checks the order, so a pygfx change is a CI failure.
+Coupling: ``_render_recording`` and the flat scene's private lists.
+``tests/render/test_splats.py`` draws real frames and checks the order, so a
+pygfx change is a CI failure.
 
-Verified against pygfx 0.17.0.
+Verified against pygfx 0.18.0.
 """
 
 from __future__ import annotations
@@ -212,16 +212,16 @@ class CellierRenderer(gfx.WgpuRenderer):
 
         pygfx clears a target with the first pass that attaches it.  With no
         pass to make, it drops the clear, and the splats would be drawn over
-        the last frame.
+        the last frame.  The empty pass made here does the clear instead; on
+        targets already cleared this frame it loads and stores, which leaves
+        them as they are.
         """
-        blender = self._blender
-        if not blender.texture_info["color"]["clear"]:
-            return []
         if any(True for _ in flat.iter_render_pipelines_per_pass_type()):
             return []
+        blender = self._blender
         encoder = self._device.create_command_encoder()
         encoder.begin_render_pass(
             color_attachments=blender.get_color_attachments("normal"),
-            depth_stencil_attachment=blender.get_depth_attachment(),
+            depth_stencil_attachment=blender.get_depth_stencil_attachment(),
         ).end()
         return [encoder.finish()]

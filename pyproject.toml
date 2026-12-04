@@ -39,7 +39,7 @@ dependencies = [
     "psygnal",
     "pyarrow>=25.0.1",
     "pydantic",
-    "pygfx>=0.17.0",
+    "pygfx>=0.18.0",
     "pylinalg>=0.6.7",
     "qtpy",
     # <3: 3.0.0 runs the Qt loop's call_later on a helper thread that emits a
