@@ -114,3 +114,9 @@ ENV/
 # IDE settings
 .vscode/
 .idea/
+
+# SMLM test data and prototype caches (large, downloaded separately)
+scripts/smlm/*.csv
+scripts/smlm/Archive 2/
+scripts/smlm/cache/
+scripts/smlm_prototypes/screenshots/

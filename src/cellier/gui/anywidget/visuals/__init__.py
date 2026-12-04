@@ -17,6 +17,7 @@ from cellier.gui.anywidget.visuals._base import (
 )
 from cellier.gui.anywidget.visuals._clipping import AnywidgetClippingPlanesControls
 from cellier.gui.anywidget.visuals._color import AnywidgetUniformColorPicker
+from cellier.gui.anywidget.visuals._gaussian_splat import AnywidgetGaussianSplatControls
 from cellier.gui.anywidget.visuals._graph import (
     AnywidgetEdgeColorPicker,
     AnywidgetEdgeThicknessSpaceCombo,
@@ -77,6 +78,7 @@ __all__ = [
     "AnywidgetEdgeVisibleToggle",
     "AnywidgetFlatShadingToggle",
     "AnywidgetFloatSpin",
+    "AnywidgetGaussianSplatControls",
     "AnywidgetImageControls",
     "AnywidgetIntSpin",
     "AnywidgetLabelsRenderModeCombo",

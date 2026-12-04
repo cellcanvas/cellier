@@ -131,7 +131,7 @@ class QtImageControls(VisualIdGroup):
 
         from cellier.gui.qt.visuals._chrome import titled_group
 
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._init_visual_ids(visual_id)
         self._values = values
         self._fields = set(values["fields"])
@@ -262,13 +262,15 @@ class QtImageControls(VisualIdGroup):
         from qtpy.QtWidgets import QCheckBox, QComboBox
 
         shared = values["shared"]
-        if "visible" in self._fields:
+        for field in ("visible", "depth_write"):
+            if field not in self._fields:
+                continue
             box = QCheckBox()
-            box.setChecked(shared["visible"])
-            box.toggled.connect(lambda v: self._emit("shared", "visible", bool(v)))
-            self._appliers[("shared", None, "visible")] = _checkbox_applier(box)
-            self._controls[("shared", None, "visible")] = box
-            layout.addRow(FIELD_LABELS["visible"], box)
+            box.setChecked(shared[field])
+            box.toggled.connect(lambda v, f=field: self._emit("shared", f, bool(v)))
+            self._appliers[("shared", None, field)] = _checkbox_applier(box)
+            self._controls[("shared", None, field)] = box
+            layout.addRow(FIELD_LABELS[field], box)
 
         for field, choices in (
             ("transparency_mode", values["transparency_modes"]),
@@ -493,7 +495,9 @@ class QtImageControls(VisualIdGroup):
             self._set_render_mode(page, channel, value)
         for visual_id in self._visual_ids:
             self.changed.emit(
-                image_update_event(self._id, visual_id, page, field, value, channel)
+                image_update_event(
+                    self.widget_id, visual_id, page, field, value, channel
+                )
             )
 
     def _on_composite_toggled(self, checked: bool) -> None:
@@ -503,7 +507,7 @@ class QtImageControls(VisualIdGroup):
         try:
             for visual_id in self._visual_ids:
                 self.changed.emit(
-                    ImageCompositeUpdateEvent(self._id, visual_id, checked)
+                    ImageCompositeUpdateEvent(self.widget_id, visual_id, checked)
                 )
         except Exception:
             self._set_composite(not checked)
@@ -551,7 +555,7 @@ class QtImageControls(VisualIdGroup):
             )
 
     def _on_event(self, event) -> None:
-        if event.source_id == self._id:
+        if event.source_id == self.widget_id:
             return
         target = inbound_target(event)
         if target is None:

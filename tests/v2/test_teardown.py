@@ -161,7 +161,7 @@ def test_closing_a_control_still_notifies_the_controller():
 
     # The controller unsubscribed the widget's handlers on ``closed``.
     assert all(
-        sub.owner_id != widget._id
+        sub.owner_id != widget.widget_id
         for subs in controller._outgoing_events._subs.values()
         for sub in subs
     )
@@ -371,7 +371,9 @@ def _dock_widget_ids(window) -> set:
     asserted against the canvas directly below.
     """
     return {
-        widget._id for widget in window._cellier_closeables if hasattr(widget, "_id")
+        widget.widget_id
+        for widget in window._cellier_closeables
+        if hasattr(widget, "widget_id")
     }
 
 
@@ -397,7 +399,7 @@ def test_closing_a_qt_window_unsubscribes_the_controls_it_built(qtbot):
     # control is named off the *canvas*, not off that list -- the bug was the
     # renderer never adding the center to it, which a list-derived expectation
     # could never have caught.
-    widget_ids = _dock_widget_ids(window) | {canvas.dims_control._id}
+    widget_ids = _dock_widget_ids(window) | {canvas.dims_control.widget_id}
     assert widget_ids, "sanity: the renderer built some widgets"
     assert widget_ids <= _subscribed_owners(viewer.controller), (
         "sanity: every widget it built subscribed something"

@@ -44,6 +44,22 @@ slice-result types used to fetch data for the current view.
 ::: cellier.data.mesh.MeshData
 ::: cellier.data.mesh.MeshSectionData
 
+## Gaussian splats
+
+A table of single-molecule localizations, with merged levels of detail.
+`build_levels` makes a store from a table; see
+[Draw single-molecule localizations](../How_To/localizations.md).
+
+::: cellier.data.build_levels
+::: cellier.data.estimate_levels
+::: cellier.data.estimate_contrast_limits
+::: cellier.data.DownsampledAxis
+::: cellier.data.SlicedAxis
+::: cellier.data.ChannelColumn
+::: cellier.data.GaussianSplatDeclaration
+::: cellier.data.GaussianSplatMemoryStore
+::: cellier.data.GaussianSplatParquetStore
+
 ## Graphs
 
 ::: cellier.data.graph.GraphMemoryStore

@@ -18,6 +18,7 @@ from cellier.gui.qt.visuals._base import (
 from cellier.gui.qt.visuals._chrome import labelled_row, titled_group
 from cellier.gui.qt.visuals._clipping import QtClippingPlanesControls
 from cellier.gui.qt.visuals._color import QtUniformColorPicker
+from cellier.gui.qt.visuals._gaussian_splat import QtGaussianSplatControls
 from cellier.gui.qt.visuals._graph import (
     QtEdgeColorPicker,
     QtEdgeThicknessSpaceCombo,
@@ -74,6 +75,7 @@ __all__ = [
     "QtEdgeVisibleToggle",
     "QtFlatShadingToggle",
     "QtFloatSpin",
+    "QtGaussianSplatControls",
     "QtImageControls",
     "QtIntSpin",
     "QtLabelsRenderModeCombo",

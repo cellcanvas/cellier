@@ -159,7 +159,7 @@ class VisualIdGroup:
 
     Mix in **before** the toolkit base so the plain-``object`` MRO stays first:
 
-        class AnywidgetAABBWidget(VisualIdGroup, anywidget.AnyWidget): ...
+        class AnywidgetAABBWidget(VisualIdGroup, CellierAnyWidget): ...
     """
 
     _visual_ids: tuple[UUID, ...]
@@ -198,7 +198,7 @@ class VisualIdGroup:
         for visual_id in self._visual_ids:
             self.changed.emit(
                 event_cls(
-                    source_id=self._id,
+                    source_id=self.widget_id,
                     visual_id=visual_id,
                     field=field,
                     value=value,

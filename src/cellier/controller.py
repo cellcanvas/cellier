@@ -48,6 +48,11 @@ from cellier.data._axes import (
 )
 from cellier.data._in_memory_bricks import InMemoryBrickSource, downsampled_axes
 from cellier.data._level_contract import validate_store_levels
+from cellier.data.gaussian_splat import (
+    GaussianSplatMemoryStore,
+    GaussianSplatParquetStore,
+)
+from cellier.data.gaussian_splat._scale import linear_part
 from cellier.events import (
     AABBChangedEvent,
     AABBUpdateEvent,
@@ -75,6 +80,12 @@ from cellier.events import (
     DrawStatusChangedEvent,
     EventBus,
     FrameRenderedEvent,
+    GaussianSplatChannelsChangedEvent,
+    GaussianSplatContrastFitUpdateEvent,
+    GaussianSplatHighlightChangedEvent,
+    GaussianSplatHighlightUpdateEvent,
+    GaussianSplatPickEvent,
+    GaussianSplatPickInfo,
     ImageCompositeChangedEvent,
     ImageCompositeUpdateEvent,
     LoadingConfigChangedEvent,
@@ -156,6 +167,7 @@ from cellier.render._spaces import (
     axis_correspondence,
     build_render_spaces,
 )
+from cellier.render._splats import canvas_refusal
 from cellier.render._visual_lut import (
     KIND_LABEL,
     KIND_LABEL_ALL,
@@ -167,6 +179,12 @@ from cellier.render.visuals._brick_route_host import BrickRouteHost
 from cellier.render.visuals._canvas_overlay import (
     GFXCenteredAxes2D,
     GFXDrawStatusOverlay,
+)
+from cellier.render.visuals._gaussian_splat import (
+    GFXGaussianSplatVisual,
+    check_channel_numbers,
+    check_clip_count,
+    check_highlight,
 )
 from cellier.render.visuals._graph_memory import GFXGraphMemoryVisual
 from cellier.render.visuals._image import GFXMultiscaleImageVisual
@@ -234,7 +252,7 @@ from cellier.viewer_model import DataManager, ViewerModel
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
-    from cellier.transform import AxisRef, Plane
+    from cellier.transform import AxisRef, BaseTransform, Plane
     from cellier.visuals._base_visual import BaseVisual, VisualOutline
     from cellier.visuals._label_memory import OutlineMode
 from cellier.visuals._canvas_overlay import (
@@ -243,6 +261,14 @@ from cellier.visuals._canvas_overlay import (
     DrawStatusOverlay,
 )
 from cellier.visuals._clipping import ClippingPlane, validate_clipping_planes
+from cellier.visuals._gaussian_splat import (
+    GaussianSplatAppearance,
+    GaussianSplatChannelAppearance,
+    GaussianSplatHighlight,
+    GaussianSplatRenderConfig,
+    GaussianSplatVisual,
+    check_visible_channels,
+)
 from cellier.visuals._graph_memory import (
     GraphAppearance,
     GraphVisual,
@@ -390,6 +416,7 @@ _SKIP_WHEN_HIDDEN = (
     PointsVisual,
     LinesVisual,
     GraphVisual,
+    GaussianSplatVisual,
 )
 
 
@@ -428,6 +455,7 @@ _DRAWABLE: dict[str, frozenset[SliceAlignment]] = {
     "points": _EVERY_ALIGNMENT,
     "lines": _EVERY_ALIGNMENT,
     "graph": _EVERY_ALIGNMENT,
+    "gaussian_splat": _EVERY_ALIGNMENT,
 }
 
 #: The families whose tilted 2D views the brick route draws: images and
@@ -449,6 +477,7 @@ _FAMILY_NOUN = {
     "points": "point set",
     "lines": "line set",
     "graph": "graph",
+    "gaussian_splat": "Gaussian splats",
 }
 
 _RASTER_FAMILIES = frozenset(
@@ -486,6 +515,8 @@ def _visual_family(visual: BaseVisual) -> str:
         return "lines"
     if isinstance(visual, GraphVisual):
         return "graph"
+    if isinstance(visual, GaussianSplatVisual):
+        return "gaussian_splat"
     raise TypeError(f"No draw-status family for {type(visual).__name__}.")
 
 
@@ -638,7 +669,25 @@ _PICK_EVENT_FOR_INFO: dict[type, type] = {
     MeshPickInfo: MeshPickEvent,
     GraphNodePickInfo: GraphPickEvent,
     GraphEdgePickInfo: GraphPickEvent,
+    GaussianSplatPickInfo: GaussianSplatPickEvent,
 }
+
+
+_GAUSSIAN_SPLAT_OUTLINE = (
+    "a Gaussian splat visual cannot be outlined: splats write no pick ids for the "
+    "outline pass to read."
+)
+
+#: Rows of a localization hit that its pick event carries.
+_PICK_ROWS = 1_000
+
+
+class _RowsRequest(NamedTuple):
+    """A read of the level 0 rows of a localization hit."""
+
+    slice_request_id: UUID
+    first_row: int
+    row_count: int
 
 
 def _pick_event_type(raw_pick: Any) -> type | None:
@@ -757,7 +806,9 @@ def _visual_render_config(visual: BaseVisual) -> VisualRenderConfig:
     slicing_enabled = not (
         isinstance(visual, _SKIP_WHEN_HIDDEN) and _draws_nothing(visual)
     )
-    if isinstance(visual, (MultiscaleImageVisual, MultiscaleLabelVisual)):
+    if isinstance(
+        visual, (MultiscaleImageVisual, MultiscaleLabelVisual, GaussianSplatVisual)
+    ):
         return VisualRenderConfig(
             settled_lod_bias=visual.appearance.settled_lod_bias,
             force_level=visual.appearance.force_level,
@@ -1598,12 +1649,22 @@ class CellierController:
             self._on_plane_gizmo_update,
             owner_id=self._id,
         )
+        self._incoming_events.subscribe(
+            GaussianSplatHighlightUpdateEvent,
+            self._on_gaussian_splat_highlight_update,
+            owner_id=self._id,
+        )
+        self._incoming_events.subscribe(
+            GaussianSplatContrastFitUpdateEvent,
+            self._on_gaussian_splat_contrast_fit,
+            owner_id=self._id,
+        )
 
     @property
     def incoming_events(self) -> EventBus:
         """Incoming event bus for GUI-driven model mutations.
 
-        Emit any of the 19 ``*UpdateEvent`` types in `cellier.events`
+        Emit any of the 21 request types in `cellier.events`
         (``AppearanceUpdateEvent``, ``DimsUpdateEvent``,
         ``ClippingPlanesUpdateEvent``, ...) onto this bus to request a model
         change.  The controller dispatches each event to the corresponding
@@ -2297,6 +2358,8 @@ class CellierController:
             return self._add_mesh_visual(scene_id, visual_model)
         elif isinstance(visual_model, GraphVisual):
             return self._add_graph_visual(scene_id, visual_model)
+        elif isinstance(visual_model, GaussianSplatVisual):
+            return self._add_gaussian_splat_visual(scene_id, visual_model)
         else:
             raise TypeError(
                 f"Unrecognized visual type {type(visual_model)!r}. "
@@ -2782,6 +2845,76 @@ class CellierController:
             ambient_occlusion=ambient_occlusion,
             pick_write=pick_write,
         )
+        return self.add_visual(scene_id, visual_model, data_store=data)
+
+    @_atomic_add
+    def add_gaussian_splat(
+        self,
+        data: GaussianSplatMemoryStore | GaussianSplatParquetStore,
+        scene_id: UUID,
+        channels: dict[int, GaussianSplatChannelAppearance],
+        appearance: GaussianSplatAppearance | None = None,
+        name: str = "gaussian_splat",
+        *,
+        highlight: GaussianSplatHighlight | None = None,
+        transform: BaseTransform | None = None,
+        pick_write: bool = True,
+        clipping_planes: Sequence[ClippingPlane] = (),
+        render_config: GaussianSplatRenderConfig | None = None,
+    ) -> GaussianSplatVisual:
+        """Add a visual that draws localizations as Gaussians of light.
+
+        Parameters
+        ----------
+        data : GaussianSplatMemoryStore or GaussianSplatParquetStore
+            The backing data store.
+        scene_id : UUID
+            ID of the target scene.
+        channels : dict[int, GaussianSplatChannelAppearance]
+            How each channel is drawn, by its number in the store.  A channel
+            left out is not drawn or loaded.  Each needs ``contrast_limits``
+            (`estimate_contrast_limits` gives a place to start) and a
+            ``color``.
+        appearance : GaussianSplatAppearance or None
+            Shared by the channels.  Defaults to GaussianSplatAppearance().
+        name : str
+            Human-readable label for the visual.
+        highlight : GaussianSplatHighlight or None
+            Localizations set apart.  Default none.
+        transform : BaseTransform or None
+            Data-to-world transform.  Defaults to identity when ``None``.  It
+            must be affine on the downsampled axes.
+        pick_write : bool
+            Whether the localizations can be picked.  Splats write no pick
+            ids, so this costs nothing while drawing.
+        clipping_planes : Sequence[ClippingPlane]
+            Clipping planes, in the store's data coordinates.  A row counts
+            with its share on the kept side.  Default none.
+        render_config : GaussianSplatRenderConfig or None
+            GPU budget and loading.  Defaults to GaussianSplatRenderConfig().
+
+        Returns
+        -------
+        GaussianSplatVisual
+
+        Raises
+        ------
+        ValueError
+            If the store does not have the channels, more are visible than
+            ``max_channels``, or the GPU budget cannot hold the coarsest level.
+        """
+        resolved_transform = self._prepare_transform(scene_id, data, transform)
+        visual_model = GaussianSplatVisual(
+            clipping_planes=clipping_planes,
+            name=name,
+            data_store_id=str(data.id),
+            appearance=appearance or GaussianSplatAppearance(),
+            channels=channels,
+            highlight=highlight,
+            transform=resolved_transform,
+            render_config=render_config or GaussianSplatRenderConfig(),
+        )
+        _apply_render_settings(visual_model, pick_write=pick_write)
         return self.add_visual(scene_id, visual_model, data_store=data)
 
     @_atomic_add
@@ -3508,6 +3641,8 @@ class CellierController:
             self._wire_image(visual_model)
         if isinstance(visual_model, GraphVisual):
             self._wire_trail(visual_model)
+        if isinstance(visual_model, GaussianSplatVisual):
+            self._wire_gaussian_splat(visual_model)
         self._wire_aabb(visual_model)
         if isinstance(visual_model, BaseMeshVisual):
             self._wire_section(visual_model)
@@ -3546,6 +3681,8 @@ class CellierController:
             (TrailChangedEvent, "on_trail_changed"),
             (TransformChangedEvent, "on_transform_changed"),
             (PickWriteChangedEvent, "on_pick_write_changed"),
+            (GaussianSplatChannelsChangedEvent, "on_gaussian_splat_channels_changed"),
+            (GaussianSplatHighlightChangedEvent, "on_gaussian_splat_highlight_changed"),
         ):
             handler = getattr(gfx_visual, handler_name, None)
             if handler is not None:
@@ -3816,6 +3953,138 @@ class CellierController:
             scene_id, visual_model, gfx_visual, data_store, displayed_axes
         )
         return visual_model
+
+    def _add_gaussian_splat_visual(
+        self,
+        scene_id: UUID,
+        visual_model: GaussianSplatVisual,
+    ) -> GaussianSplatVisual:
+        """Wire and register a pre-built GaussianSplatVisual."""
+        data_store = self._model.data.stores[UUID(visual_model.data_store_id)]
+        if not isinstance(
+            data_store, (GaussianSplatMemoryStore, GaussianSplatParquetStore)
+        ):
+            raise TypeError(
+                "A GaussianSplatVisual needs a GaussianSplatMemoryStore or a "
+                f"GaussianSplatParquetStore, got {type(data_store).__name__}."
+            )
+        scene = self._model.scenes[scene_id]
+        displayed_axes = scene.dims.selection.displayed_axes
+        render_modes = self._scene_render_modes.get(
+            scene_id, {"3d"} if len(displayed_axes) == 3 else {"2d"}
+        )
+        n_slots = sum(c.visible for c in visual_model.channels.values())
+        n_slots += visual_model.highlight is not None
+        for canvas_id in self.get_canvas_ids(scene_id):
+            blender = self.get_canvas_view(canvas_id)._renderer._blender
+            if blender.size and (refusal := canvas_refusal(blender.size, n_slots)):
+                raise ValueError(refusal)
+        gfx_visual = GFXGaussianSplatVisual(
+            visual_model=visual_model,
+            store=data_store,
+            render_modes=render_modes,
+            transform=visual_model.transform,
+        )
+        self._register_visual(
+            scene_id, visual_model, gfx_visual, data_store, displayed_axes
+        )
+        return visual_model
+
+    def _wire_gaussian_splat(self, visual: GaussianSplatVisual) -> None:
+        """Bridge a Gaussian splat visual's channels and highlight.
+
+        Three connections: each channel's fields, a replaced ``channels``
+        dict and a replaced ``highlight``.  A value the store or
+        ``max_channels`` refuses is put back, and the error raised.
+        """
+        visual_id = visual.id
+        store = self._model.data.stores[UUID(visual.data_store_id)]
+        handlers = self._visual_psygnal_handlers.setdefault(visual_id, [])
+        good = {"channels": visual.channels, "highlight": visual.highlight}
+
+        def _reslice() -> None:
+            if visual_id in self._visual_to_scene and not self._suppress_reslice:
+                self.reslice_visual(visual_id)
+            self._request_draw_for_visual(visual_id)
+
+        def _wire_channels(channels: dict) -> None:
+            for signal, handler in self._channel_psygnal_handlers.pop(visual_id, []):
+                signal.disconnect(handler)
+            wired = []
+            for number, channel in channels.items():
+                handler = _channel_handler(number, channel)
+                channel.events.connect(handler)
+                wired.append((channel.events, handler))
+            self._channel_psygnal_handlers[visual_id] = wired
+
+        def _channel_handler(number: int, channel: Any) -> Callable:
+            def _on_field(info: EmissionInfo) -> None:
+                field_name = info.signal.name
+                if field_name == "visible" and info.args[0]:
+                    try:
+                        check_visible_channels(
+                            visual.channels, visual.render_config.max_channels
+                        )
+                    except ValueError:
+                        with channel.events.visible.blocked():
+                            channel.visible = False
+                        raise
+                self._outgoing_events.emit(
+                    ChannelAppearanceChangedEvent(
+                        source_id=_source_id_override.get() or self._id,
+                        visual_id=visual_id,
+                        channel_index=number,
+                        field_name=field_name,
+                        new_value=info.args[0],
+                    )
+                )
+                if field_name == "visible":
+                    _reslice()
+                else:
+                    self._request_draw_for_visual(visual_id)
+
+            return _on_field
+
+        def _on_channels(channels: dict) -> None:
+            try:
+                check_channel_numbers(channels, store.channel_names)
+            except ValueError:
+                with visual.events.channels.blocked():
+                    visual.channels = good["channels"]
+                raise
+            good["channels"] = channels
+            _wire_channels(channels)
+            self._outgoing_events.emit(
+                GaussianSplatChannelsChangedEvent(
+                    source_id=_source_id_override.get() or self._id,
+                    visual_id=visual_id,
+                    channels=channels,
+                )
+            )
+            _reslice()
+
+        def _on_highlight(highlight: Any) -> None:
+            try:
+                check_highlight(highlight, len(store.downsampled_axes))
+            except ValueError:
+                with visual.events.highlight.blocked():
+                    visual.highlight = good["highlight"]
+                raise
+            good["highlight"] = highlight
+            self._outgoing_events.emit(
+                GaussianSplatHighlightChangedEvent(
+                    source_id=_source_id_override.get() or self._id,
+                    visual_id=visual_id,
+                    highlight=highlight,
+                )
+            )
+            self._request_draw_for_visual(visual_id)
+
+        _wire_channels(visual.channels)
+        visual.events.channels.connect(_on_channels)
+        handlers.append((visual.events.channels, _on_channels))
+        visual.events.highlight.connect(_on_highlight)
+        handlers.append((visual.events.highlight, _on_highlight))
 
     @staticmethod
     def _validate_trail_axes(trail: dict, data_store: Any) -> None:
@@ -4516,7 +4785,7 @@ class CellierController:
         """Set one field on an overlay model.
 
         Tags the emitted ``OverlayChangedEvent`` with *source_id*.  GUI
-        widgets should pass their own widget id so their own subscription
+        widgets should pass their ``widget_id`` so their own subscription
         can ignore the echo.
 
         Parameters
@@ -5940,6 +6209,17 @@ class CellierController:
                     drawable=False,
                     reason=refusal,
                 )
+        if isinstance(visual, GaussianSplatVisual):
+            refusal = self._gaussian_splat_view_refusal(scene_id, visual)
+            if refusal is not None:
+                return DrawStatus(
+                    visual_id=visual.id,
+                    scene_id=scene_id,
+                    name=visual.name,
+                    alignment=alignment.value,
+                    drawable=False,
+                    reason=refusal,
+                )
         decision = self._slice_route(visual.id)
         route = self._slice_routes.get(visual.id)
         if decision is not None and decision.route is SliceRoute.NONE:
@@ -5979,6 +6259,31 @@ class CellierController:
             drawable=drawable,
             reason=reason,
         )
+
+    def _gaussian_splat_view_refusal(
+        self, scene_id: UUID, visual: GaussianSplatVisual
+    ) -> str | None:
+        """Why this view draws nothing of *visual*, or ``None``."""
+        store = self._model.data.stores[UUID(visual.data_store_id)]
+        displayed = list(self._model.scenes[scene_id].dims.selection.displayed_axes)
+        coupling = visual.transform.axis_coupling()
+        for row in displayed:
+            columns = {int(c) for c in np.flatnonzero(coupling[row])}
+            if columns and columns <= set(store.sliced_axes):
+                names = [store.axes[c].axis.name for c in sorted(columns)]
+                return (
+                    f"this view displays a sliced axis ({', '.join(names)}), and "
+                    "localizations are drawn one step at a time"
+                )
+        linear = linear_part(
+            visual.transform, store.downsampled_axes, store.sliced_axes
+        )
+        if np.linalg.matrix_rank(linear[displayed]) < 2:
+            return (
+                "this view displays fewer than two dimensions of the "
+                "localizations, which would be drawn as a line"
+            )
+        return None
 
     # ------------------------------------------------------------------
     # The brick route
@@ -6813,6 +7118,16 @@ class CellierController:
                     f"channel axis must be fed by one data axis alone."
                 )
         used = [int(c) for c in np.flatnonzero(coupling.any(axis=0))]
+        if isinstance(visual, GaussianSplatVisual):
+            try:
+                linear_part(
+                    transform, data_store.downsampled_axes, data_store.sliced_axes
+                )
+            except NonAffineTransformError as error:
+                raise ValueError(
+                    f"The transform of {visual.name!r} is not affine on a "
+                    f"downsampled axis, and splats are drawn with one matrix."
+                ) from error
         rank = _rank_of_rows(transform, range(coupling.shape[0]))
         if rank < len(used):
             raise ValueError(
@@ -7250,6 +7565,8 @@ class CellierController:
                 f"Two clipping planes of visual {visual.name!r} share an id.  "
                 "Each plane of a visual needs its own."
             )
+        if isinstance(visual, GaussianSplatVisual):
+            check_clip_count(planes)
         store = self._model.data.stores[UUID(str(visual.data_store_id))]
         system = store.data_coordinate_system
         for index, item in enumerate(planes):
@@ -7646,31 +7963,42 @@ class CellierController:
                 MultiscaleLabelVisual,
                 ImageVisual,
                 LabelMemoryVisual,
+                GaussianSplatVisual,
             ),
         ):
             return
         visual_id = visual.id
+        # What is read on every plan; the rest sizes GPU resources.
+        live = ("loading",)
+        if isinstance(visual, GaussianSplatVisual):
+            live = ("loading", "max_rows")
         # The field signal carries only the new value.
         last = [visual.render_config]
 
         def _on_render_config(new: Any) -> None:
             old, last[0] = last[0], new
-            if new.model_copy(update={"loading": old.loading}) != old:
+            kept = {name: getattr(old, name) for name in live}
+            if new.model_copy(update=kept) != old:
                 _CACHE_LOGGER.warning(
-                    "render_config  visual=%s: only 'loading' applies at "
+                    "render_config  visual=%s: only %s applies at "
                     "runtime; the other fields take effect when the visual is "
                     "added",
                     visual_id,
+                    " and ".join(repr(name) for name in live),
                 )
-            if new.loading == old.loading:
+            if all(getattr(new, name) == value for name, value in kept.items()):
                 return
-            self._outgoing_events.emit(
-                LoadingConfigChangedEvent(
-                    source_id=_loading_source_id_override.get() or self._id,
-                    visual_id=visual_id,
-                    loading=new.loading,
+            if "max_rows" in live:
+                scene = self._render_manager._scenes[self._visual_to_scene[visual_id]]
+                scene.get_visual(visual_id).on_render_config_changed(new)
+            if new.loading != old.loading:
+                self._outgoing_events.emit(
+                    LoadingConfigChangedEvent(
+                        source_id=_loading_source_id_override.get() or self._id,
+                        visual_id=visual_id,
+                        loading=new.loading,
+                    )
                 )
-            )
             if not self._suppress_reslice:
                 self.reslice_visual(visual_id)
 
@@ -8125,6 +8453,12 @@ class CellierController:
         """Return a catch-all handler for a visual's ``VisualOutline``."""
 
         def _on_outline(info: EmissionInfo) -> None:
+            visual = self._model_visual_or_none(visual_id)
+            if isinstance(visual, GaussianSplatVisual) and visual.outline.slot:
+                # Put back without running this handler again.
+                with visual.outline.events.slot.blocked():
+                    visual.outline.slot = 0
+                raise ValueError(_GAUSSIAN_SPLAT_OUTLINE)
             self._push_visual_render_change(
                 visual_id, f"outline.{info.signal.name}", info.args[0]
             )
@@ -8238,7 +8572,7 @@ class CellierController:
         visual_id :
             Target visual.
         field :
-            One of ``VISUAL_RENDER_FIELDS``: ``"outline.slot"``,
+            One of ``"outline.slot"``,
             ``"outline.placement"``, ``"ambient_occlusion"``,
             ``"pick_write"`` and, on a labels visual,
             ``"outline_selected_labels"``, ``"outline_mode"`` and
@@ -8247,7 +8581,7 @@ class CellierController:
             New value for the field.
         source_id :
             UUID to stamp on the emitted ``VisualRenderChangedEvent``.  GUI
-            widgets should pass their own widget id so their own
+            widgets should pass their ``widget_id`` so their own
             subscription can ignore the echo.
 
         Raises
@@ -8307,10 +8641,10 @@ class CellierController:
         Parameters
         ----------
         visual_id :
-            A multiscale image or labels visual.
+            A multiscale image or labels visual, or a Gaussian splat visual.
         source_id :
             UUID to stamp on the emitted ``LoadingConfigChangedEvent``.  GUI
-            widgets pass their own widget id so their own subscription can
+            widgets pass their ``widget_id`` so their own subscription can
             ignore the echo.
         **fields :
             ``ProgressiveLoadingConfig`` fields: ``backstop_level``,
@@ -8325,16 +8659,20 @@ class CellierController:
         Raises
         ------
         TypeError
-            If the visual is not a multiscale image or labels visual.
+            If the visual is not a multiscale image or labels visual, or a
+            Gaussian splat visual.
         ValueError
             If a field name is unknown, or the merged config is invalid
             (e.g. ``backstop_level=0``).  The visual is left unchanged;
             nothing is corrected.
         """
         visual = self._get_visual_model(visual_id)
-        if not isinstance(visual, (MultiscaleImageVisual, MultiscaleLabelVisual)):
+        if not isinstance(
+            visual, (MultiscaleImageVisual, MultiscaleLabelVisual, GaussianSplatVisual)
+        ):
             raise TypeError(
-                "Only multiscale image and labels visuals load progressively; "
+                "Only multiscale image and labels visuals and localizations load "
+                "progressively; "
                 f"got a {type(visual).__name__}."
             )
         valid = ProgressiveLoadingConfig.model_fields
@@ -8398,7 +8736,7 @@ class CellierController:
             one no other visual holds.
         source_id :
             UUID to stamp on the emitted ``TrailChangedEvent``.  GUI widgets
-            should pass their own widget id so their own subscription can
+            should pass their ``widget_id`` so their own subscription can
             ignore the echo.
 
         Raises
@@ -9129,7 +9467,7 @@ class CellierController:
         or not it is displayed, so this never adds or removes one.
 
         Tags the emitted bus event with *source_id*.
-        GUI widgets should pass their own widget id so their own
+        GUI widgets should pass their ``widget_id`` so their own
         ``DimsChangedEvent`` subscription can ignore the echo.
 
         By default the move is a **jump**: every visual plans in full at
@@ -9332,7 +9670,7 @@ class CellierController:
         """Set one field on a visual's appearance model.
 
         Tags the emitted bus event with *source_id*.
-        GUI widgets should pass their own widget id so their own
+        GUI widgets should pass their ``widget_id`` so their own
         ``AppearanceChangedEvent`` subscription can ignore the echo.
 
         Parameters
@@ -9373,7 +9711,7 @@ class CellierController:
         """Set one field on a scene's background appearance model.
 
         Tags the emitted bus event with *source_id*.  GUI widgets should pass
-        their own widget id so their own ``BackgroundChangedEvent``
+        their ``widget_id`` so their own ``BackgroundChangedEvent``
         subscription can ignore the echo.
 
         Parameters
@@ -9505,7 +9843,7 @@ class CellierController:
         """Set one field on one channel of an image visual.
 
         Tags the emitted bus event with *source_id*.  GUI widgets should pass
-        their own widget id so their own ``ChannelAppearanceChangedEvent``
+        their ``widget_id`` so their own ``ChannelAppearanceChangedEvent``
         subscription can ignore the echo.
 
         This mutates a single visual only.  When a channel is shared in
@@ -9597,6 +9935,118 @@ class CellierController:
             self.update_channel_appearance_field(
                 visual_id, channel_index, field, value, source_id=source_id
             )
+
+    def set_gaussian_splat_highlight(
+        self,
+        visual_id: UUID,
+        highlight: GaussianSplatHighlight | None,
+        *,
+        source_id: UUID | None = None,
+    ) -> None:
+        """Replace a Gaussian splat visual's highlight.
+
+        Parameters
+        ----------
+        visual_id :
+            Target Gaussian splat visual.
+        highlight :
+            The new highlight; ``None`` removes it.
+        source_id :
+            UUID to stamp on the ``GaussianSplatHighlightChangedEvent``.
+        """
+        visual = self._gaussian_splat_visual(visual_id)
+        token = _source_id_override.set(source_id)
+        try:
+            visual.highlight = highlight
+        finally:
+            _source_id_override.reset(token)
+
+    def fit_gaussian_splat_contrast(
+        self,
+        visual_ids: UUID | Sequence[UUID],
+        *,
+        percentile: float = 99.5,
+    ) -> dict[int, tuple[float, float]]:
+        """Set contrast limits from what is drawn now.
+
+        Of each visible channel, and of a highlight, the lit pixels of the
+        last frame of every canvas that shows a visual are put together.  The
+        limits become 0 and the density that *percentile* of them stay below.
+        A channel that lights no pixel keeps its limits.  Nothing calls this
+        on its own.
+
+        Parameters
+        ----------
+        visual_ids :
+            A Gaussian splat visual, or several that share their channels (the
+            panels of an `OrthoViewer`), which then get the same limits.
+        percentile :
+            Over 0, at most 100.
+
+        Returns
+        -------
+        dict[int, tuple[float, float]]
+            The new limits by channel.
+        """
+        if isinstance(visual_ids, UUID):
+            visual_ids = [visual_ids]
+        if not 0 < percentile <= 100:
+            raise ValueError(
+                f"percentile must be over 0, at most 100; got {percentile}."
+            )
+        lit: dict[int | None, list[np.ndarray]] = {}
+        for visual_id in visual_ids:
+            self._gaussian_splat_visual(visual_id)
+            scene_id = self._visual_to_scene[visual_id]
+            gfx_visual = self._render_manager._scenes[scene_id].get_visual(visual_id)
+            for canvas_id in self.get_canvas_ids(scene_id):
+                densities = self.get_canvas_view(canvas_id).splat_densities(
+                    gfx_visual.node
+                )
+                if densities is None:
+                    continue
+                for slot, channel in enumerate(gfx_visual.slot_channels):
+                    values = densities[..., slot]
+                    lit.setdefault(channel, []).append(
+                        gfx_visual.data_density(values[values > 0])
+                    )
+        limits = {
+            channel: (0.0, float(np.percentile(np.concatenate(values), percentile)))
+            for channel, values in lit.items()
+            if sum(len(v) for v in values)
+        }
+        for visual_id in visual_ids:
+            visual = self._gaussian_splat_visual(visual_id)
+            for channel, value in limits.items():
+                if channel is None:
+                    if visual.highlight is not None and visual.highlight.color:
+                        visual.highlight = visual.highlight.model_copy(
+                            update={"contrast_limits": value}
+                        )
+                elif channel in visual.channels:
+                    visual.channels[channel].contrast_limits = value
+        limits.pop(None, None)
+        return limits
+
+    def _gaussian_splat_visual(self, visual_id: UUID) -> GaussianSplatVisual:
+        visual = self._get_visual_model(visual_id)
+        if not isinstance(visual, GaussianSplatVisual):
+            raise TypeError(
+                f"expected a Gaussian splat visual; got a {type(visual).__name__}."
+            )
+        return visual
+
+    def _on_gaussian_splat_highlight_update(
+        self, event: GaussianSplatHighlightUpdateEvent
+    ) -> None:
+        self.set_gaussian_splat_highlight(
+            event.visual_id, event.highlight, source_id=event.source_id
+        )
+
+    def _on_gaussian_splat_contrast_fit(
+        self, event: GaussianSplatContrastFitUpdateEvent
+    ) -> None:
+        self.fit_gaussian_splat_contrast(event.visual_ids, percentile=event.percentile)
 
     def update_single_appearance_field(
         self,
@@ -9908,7 +10358,7 @@ class CellierController:
             Target visual.
         source_id :
             UUID to stamp on the emitted ``LodConfigChangedEvent``.  GUI
-            widgets pass their own widget id so their own subscription
+            widgets pass their ``widget_id`` so their own subscription
             can ignore the echo.
         **fields :
             ``GeometryLodConfig`` fields to replace: ``dims_drag``,
@@ -9978,7 +10428,7 @@ class CellierController:
             level-0 data coordinates.  Empty removes them all.
         source_id :
             UUID to stamp on the emitted ``ClippingPlanesChangedEvent``.
-            GUI widgets pass their own widget id so their own
+            GUI widgets pass their ``widget_id`` so their own
             subscription can ignore the echo.
 
         Returns
@@ -10111,7 +10561,7 @@ class CellierController:
             world space.  At most four.  Empty removes them all.
         source_id :
             UUID to stamp on the emitted ``RenderPlanesChangedEvent``.  GUI
-            widgets pass their own widget id so their own subscription
+            widgets pass their ``widget_id`` so their own subscription
             can ignore the echo.
 
         Returns
@@ -10376,7 +10826,9 @@ class CellierController:
         tick: a 2D view's only motion is a dims scrub, and an in-memory
         visual plans nothing view-dependent.
         """
-        if not isinstance(visual, (MultiscaleImageVisual, MultiscaleLabelVisual)):
+        if not isinstance(
+            visual, (MultiscaleImageVisual, MultiscaleLabelVisual, GaussianSplatVisual)
+        ):
             return False
         scene_id = self._visual_to_scene.get(visual.id)
         if scene_id is None or self._n_displayed_dims(scene_id) != 3:
@@ -11064,7 +11516,7 @@ class CellierController:
         """Set one field on a visual's AABB params model.
 
         Tags the emitted bus event with *source_id*.
-        GUI widgets should pass their own widget id so their own
+        GUI widgets should pass their ``widget_id`` so their own
         ``AABBChangedEvent`` subscription can ignore the echo.
 
         Parameters
@@ -11104,7 +11556,7 @@ class CellierController:
         """Set ``displayed_axes`` on a scene's dims.
 
         Tags the emitted bus event with *source_id*.
-        GUI widgets should pass their own widget id so their own
+        GUI widgets should pass their ``widget_id`` so their own
         ``DimsChangedEvent`` subscription can ignore the echo.
 
         Parameters
@@ -11311,7 +11763,7 @@ class CellierController:
             New value for the field.
         source_id :
             UUID to stamp on the emitted ``RenderConfigChangedEvent``.  GUI
-            widgets should pass their own widget id so their own
+            widgets should pass their ``widget_id`` so their own
             subscription can ignore the echo.  Defaults to the controller's
             own ID.
 
@@ -13119,6 +13571,14 @@ class CellierController:
             "modifiers": event.modifiers,
             "gesture_id": event.gesture_id,
         }
+        if isinstance(raw_pick, GaussianSplatPickInfo):
+            self._read_localization_rows(
+                event,
+                lambda info: self._outgoing_events.emit(
+                    event_type(**common, pick_info=info)
+                ),
+            )
+            return
         if not isinstance(
             raw_pick, (_ImageDisplayedDataCoord, _LabelsDisplayedDataCoord)
         ):
@@ -13337,6 +13797,47 @@ class CellierController:
         if event.action == "move":
             self._move_pick_reads[canvas_id] = read_id
 
+    def _read_localization_rows(
+        self, event: _CanvasRawPointerEvent, emit: Callable[[Any], None]
+    ) -> None:
+        """Read the rows of a localization hit, then emit it with them.
+
+        *emit* is called with the finished ``GaussianSplatPickInfo``, from the
+        event loop, unless the pick is superseded (a hover move) or the visual
+        is removed first.
+        """
+        info = event.pick_details
+        visual_id = event.hit_visual_id
+        visual = self._model_visual_or_none(visual_id)
+        if visual is None:
+            return
+        store = self._model.data.stores[UUID(visual.data_store_id)]
+        request = _RowsRequest(uuid4(), info.first_row, min(info.row_count, _PICK_ROWS))
+        found: list[dict] = []
+
+        async def fetch(r: _RowsRequest) -> dict | None:
+            try:
+                return await store.read_rows(0, r.first_row, r.row_count)
+            except Exception:
+                # What was hit is known all the same.
+                _CACHE_LOGGER.exception("rows of a localization pick not read")
+                return None
+
+        def on_complete() -> None:
+            self._forget_pick_read(event.canvas_id, visual_id, request.slice_request_id)
+            emit(info._replace(rows=found[0] if found else None))
+
+        self._render_manager.submit_pick_read(
+            [request],
+            fetch,
+            lambda batch: found.extend(rows for _, rows in batch),
+            on_complete,
+        )
+        read_id = request.slice_request_id
+        self._pick_reads_by_visual.setdefault(visual_id, set()).add(read_id)
+        if event.action == "move":
+            self._move_pick_reads[event.canvas_id] = read_id
+
     def _forget_pick_read(
         self, canvas_id: UUID, visual_id: UUID, read_id: UUID
     ) -> None:
@@ -13451,9 +13952,9 @@ class CellierController:
         event_type : type
             One of `cellier.events.PICK_EVENT_TYPES`: ``ImagePickEvent``,
             ``MaskedImagePickEvent``, ``LabelsPickEvent``, ``PointsPickEvent``,
-            ``LinesPickEvent``, ``MeshPickEvent`` or ``GraphPickEvent``.  A
-            MaskedImage emits ``MaskedImagePickEvent`` only, not
-            ``ImagePickEvent``.
+            ``LinesPickEvent``, ``MeshPickEvent``, ``GraphPickEvent`` or
+            ``GaussianSplatPickEvent``.  A MaskedImage emits
+            ``MaskedImagePickEvent`` only, not ``ImagePickEvent``.
         callback : Callable
             Called with each pick event.
         owner_id : UUID
@@ -13947,7 +14448,8 @@ class CellierController:
         Raises
         ------
         ValueError
-            If *slot* or *placement* is out of range.
+            If *slot* or *placement* is out of range, or the visual draws
+            localizations, which cannot be outlined.
 
         Notes
         -----
@@ -13968,6 +14470,8 @@ class CellierController:
         enabled; without that the visual falls back to a silhouette.
         """
         visual = self._get_visual_model(visual_id)
+        if slot and isinstance(visual, GaussianSplatVisual):
+            raise ValueError(_GAUSSIAN_SPLAT_OUTLINE)
         # Write the model and let the bridge do the rest: the warnings, the
         # placement default, the push to the render layer and the event all
         # hang off the field change rather than off this method, so a direct
@@ -15080,7 +15584,8 @@ class CellierController:
         ----------
         owner_id :
             The UUID used as ``owner_id`` when the subscriptions were
-            registered (for a widget wired by `connect_widget`, the widget's id).
+            registered (for a widget wired by `connect_widget`, its
+            ``widget_id``).
         """
         self._outgoing_events.unsubscribe_all(owner_id)
 
@@ -15090,38 +15595,37 @@ class CellierController:
         *,
         subscription_specs: list[SubscriptionSpec] | None = None,
     ) -> None:
-        """Wire a widget's psygnal signals to the bus and register subscriptions.
+        """Wire a widget's signals to the controller and register its subscriptions.
 
         Widgets declare their intent through two psygnal signals and an optional
         list of ``SubscriptionSpec`` objects, so they never import or hold a
         reference to ``CellierController``.
 
-        The caller is responsible for constructing the widget and passing the
-        specs — typically obtained from ``widget.subscription_specs()``.
+        The caller builds the widget and passes the specs, usually
+        ``widget.subscription_specs()``.
 
         Parameters
         ----------
-        widget :
+        widget : WidgetView
             Any object exposing:
 
-            * ``widget._id`` — a ``UUID`` identifying the widget.  The
+            * ``widget.widget_id``: a ``UUID`` identifying the widget.  The
               widget passes it as ``source_id`` on its changes, and it is
               the ``owner_id`` of the widget's subscriptions.
-            * ``widget.changed`` — a psygnal ``Signal`` that emits an
+            * ``widget.changed``: a psygnal ``Signal`` that emits an
               ``*UpdateEvent`` when the user changes a value.  Connected to
               ``incoming_events.emit``.
-            * ``widget.closed`` — a psygnal ``Signal`` (no arguments) emitted
+            * ``widget.closed``: a psygnal ``Signal`` (no arguments) emitted
               when the widget is closed.  Removes every subscription
               registered for the widget (`unsubscribe_owner`).
 
-        subscription_specs :
-            Optional list of ``SubscriptionSpec`` entries describing which
-            outgoing bus events the widget wants to receive.  Pass ``None``
-            (or omit the argument) for pure-output widgets that do not need
-            model-driven updates.
+        subscription_specs : list[SubscriptionSpec] or None
+            The changed events the widget wants to receive, each registered
+            with ``widget.widget_id`` as its owner.  Pass ``None`` (or omit the
+            argument) for a widget that only sends requests.
         """
         widget.changed.connect(self._incoming_events.emit)
-        owner_id = widget._id
+        owner_id = widget.widget_id
         widget.closed.connect(lambda: self.unsubscribe_owner(owner_id))
         for spec in subscription_specs or []:
             self._outgoing_events.subscribe(

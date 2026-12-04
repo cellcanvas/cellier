@@ -99,7 +99,7 @@ def test_a_user_edit_emits_an_update_for_that_section(kind, section, qtbot):
     assert event.section == section
     assert event.field == _ENABLED_FIELD
     assert event.value == checkbox.isChecked()
-    assert event.source_id == panel._id
+    assert event.source_id == panel.widget_id
 
 
 @pytest.mark.parametrize("kind", _PANELS)
@@ -155,7 +155,7 @@ def test_a_panel_ignores_the_echo_of_its_own_change(kind, qtbot):
 
     panel._on_render_config_changed(
         RenderConfigChangedEvent(
-            source_id=panel._id,
+            source_id=panel.widget_id,
             section=panel.section,
             config=_config_for(panel.section),
             field_name=_ENABLED_FIELD,

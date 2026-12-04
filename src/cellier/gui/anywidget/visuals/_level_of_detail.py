@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-import anywidget
 import traitlets
 from psygnal import Signal
 
@@ -30,6 +29,7 @@ from cellier.gui._level_of_detail import (
     from_control_value,
     moving_field,
 )
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 
 if TYPE_CHECKING:
@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 _STATIC = Path(__file__).parent / "static"
 
 
-class AnywidgetLevelOfDetailControls(VisualIdGroup, anywidget.AnyWidget):
+class AnywidgetLevelOfDetailControls(VisualIdGroup, CellierAnyWidget):
     """Settled bias slider and "coarsest while moving" checkbox.
 
     Mirrors ``QtLevelOfDetailControls``.  The front end shows one checkbox,
@@ -110,7 +110,7 @@ class AnywidgetLevelOfDetailControls(VisualIdGroup, anywidget.AnyWidget):
             bias_range=list(SETTLED_BIAS_RANGE),
             **kwargs,
         )
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._init_visual_ids(visual_id)
         self._scene_ids = tuple(scene_ids)
         self._applying = False
@@ -150,7 +150,7 @@ class AnywidgetLevelOfDetailControls(VisualIdGroup, anywidget.AnyWidget):
     # -- model -> widget ------------------------------------------------------
 
     def _on_appearance_changed(self, event: AppearanceChangedEvent) -> None:
-        if event.source_id == self._id:
+        if event.source_id == self.widget_id:
             return  # echo of our own change
         if event.field_name not in LEVEL_OF_DETAIL_FIELDS:
             return

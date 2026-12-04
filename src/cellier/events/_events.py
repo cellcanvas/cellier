@@ -287,6 +287,44 @@ class ImageCompositeChangedEvent(NamedTuple):
     composite: bool
 
 
+class GaussianSplatChannelsChangedEvent(NamedTuple):
+    """Emitted when a Gaussian splat visual's ``channels`` dict is replaced.
+
+    A change of one channel's field is a ``ChannelAppearanceChangedEvent``.
+
+    Attributes
+    ----------
+    source_id : UUID
+        ID of the event emitter (typically the controller).
+    visual_id : UUID
+        The Gaussian splat visual.
+    channels : dict
+        The new channels, by their number in the store.
+    """
+
+    source_id: UUID
+    visual_id: UUID
+    channels: dict
+
+
+class GaussianSplatHighlightChangedEvent(NamedTuple):
+    """Emitted when a Gaussian splat visual's ``highlight`` is replaced.
+
+    Attributes
+    ----------
+    source_id : UUID
+        ID of the event emitter (typically the controller).
+    visual_id : UUID
+        The Gaussian splat visual.
+    highlight : GaussianSplatHighlight or None
+        The new highlight.
+    """
+
+    source_id: UUID
+    visual_id: UUID
+    highlight: Any
+
+
 class PickWriteChangedEvent(NamedTuple):
     """Emitted when ``BaseVisual.pick_write`` changes.
 
@@ -1576,6 +1614,54 @@ class GraphEdgePickInfo(NamedTuple):
     target_node_id: Any
 
 
+class GaussianSplatPickInfo(NamedTuple):
+    """The localization, or merged row of localizations, under the pointer.
+
+    Splats overlap, so many rows light one pixel.  The one reported has the
+    largest mass there, among those whose mean is within two of its standard
+    deviations of the pixel.
+
+    Attributes
+    ----------
+    channel : int
+        Its channel's number in the store.
+    channel_name : str
+        Its channel's name.
+    steps : tuple[int, ...]
+        Its step on each sliced axis, in declared order.
+    level : int
+        0 is a single localization; above 0 the row is a merge.
+    weight : float
+        Localizations it stands for, after their own weights.
+    mean : tuple[float, ...]
+        Its position on the downsampled axes, in data coordinates.
+    sigma : tuple[float, ...]
+        Its standard deviation on each of them, data units.
+    mass_share : float
+        Its share of the mass of all rows at the pixel, 0 to 1.
+    n_rows : int
+        Rows that light the pixel.
+    first_row, row_count : int
+        The level 0 rows it stands for.
+    rows : dict[str, np.ndarray] or None
+        Every stored column of those rows, attributes included: the first
+        1,000 of them.  ``None`` where they could not be read.
+    """
+
+    channel: int
+    channel_name: str
+    steps: tuple[int, ...]
+    level: int
+    weight: float
+    mean: tuple[float, ...]
+    sigma: tuple[float, ...]
+    mass_share: float
+    n_rows: int
+    first_row: int
+    row_count: int
+    rows: dict[str, np.ndarray] | None
+
+
 VisualPickDetails = (
     PointsPickInfo
     | LinesPickInfo
@@ -1585,6 +1671,7 @@ VisualPickDetails = (
     | LabelsPickInfo
     | GraphNodePickInfo
     | GraphEdgePickInfo
+    | GaussianSplatPickInfo
 )
 
 
@@ -2221,6 +2308,55 @@ class GraphPickEvent(NamedTuple):
     pick_info: GraphNodePickInfo | GraphEdgePickInfo
 
 
+class GaussianSplatPickEvent(NamedTuple):
+    """A Gaussian splat visual was hit on a canvas.
+
+    Emitted once the rows of the hit are read, shortly after the mouse event for
+    the same pointer event, and only for a hit.
+
+    Attributes
+    ----------
+    source_id : UUID
+        The canvas.
+    scene_id : UUID
+        The canvas's scene.
+    visual_id : UUID
+        The picked visual.
+    action : str
+        ``"press"``, ``"move"`` or ``"release"``.
+    camera_type : str
+        ``"2d"`` or ``"3d"``.
+    world_coordinate : np.ndarray or None
+        The pointer's world position on a 2D canvas, as on the mouse event.
+    ray : ViewRay or None
+        The view ray on a 3D canvas, as on the mouse event.
+    button : int
+        As on the mouse event.
+    buttons : tuple
+        As on the mouse event.
+    modifiers : tuple
+        As on the mouse event.
+    gesture_id : UUID or None
+        Shared by one press, its drag moves and its release; ``None`` for a
+        hover move.
+    pick_info : GaussianSplatPickInfo
+        What was hit.
+    """
+
+    source_id: UUID
+    scene_id: UUID
+    visual_id: UUID
+    action: Literal["press", "move", "release"]
+    camera_type: Literal["2d", "3d"]
+    world_coordinate: np.ndarray | None
+    ray: ViewRay | None
+    button: int
+    buttons: tuple
+    modifiers: tuple
+    gesture_id: UUID | None
+    pick_info: GaussianSplatPickInfo
+
+
 #: Every typed pick event, for ``CellierController.on_pick``.
 PICK_EVENT_TYPES: tuple[type, ...] = (
     ImagePickEvent,
@@ -2230,6 +2366,7 @@ PICK_EVENT_TYPES: tuple[type, ...] = (
     LinesPickEvent,
     MeshPickEvent,
     GraphPickEvent,
+    GaussianSplatPickEvent,
 )
 
 PickEvent = (
@@ -2240,6 +2377,7 @@ PickEvent = (
     | LinesPickEvent
     | MeshPickEvent
     | GraphPickEvent
+    | GaussianSplatPickEvent
 )
 """Any pick event: the union of ``PICK_EVENT_TYPES``.
 
@@ -2339,6 +2477,8 @@ CellierEventTypes = (
     | ChannelAppearanceChangedEvent
     | SingleAppearanceChangedEvent
     | ImageCompositeChangedEvent
+    | GaussianSplatChannelsChangedEvent
+    | GaussianSplatHighlightChangedEvent
     | PickWriteChangedEvent
     | AABBChangedEvent
     | VisualVisibilityChangedEvent

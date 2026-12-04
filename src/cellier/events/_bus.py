@@ -33,6 +33,9 @@ from cellier.events._events import (
     DimsInteractionEvent,
     DrawStatusChangedEvent,
     FrameRenderedEvent,
+    GaussianSplatChannelsChangedEvent,
+    GaussianSplatHighlightChangedEvent,
+    GaussianSplatPickEvent,
     GraphPickEvent,
     ImageCompositeChangedEvent,
     ImagePickEvent,
@@ -77,6 +80,8 @@ _ENTITY_FIELD: dict[type, str] = {
     ChannelAppearanceChangedEvent: "visual_id",
     SingleAppearanceChangedEvent: "visual_id",
     ImageCompositeChangedEvent: "visual_id",
+    GaussianSplatChannelsChangedEvent: "visual_id",
+    GaussianSplatHighlightChangedEvent: "visual_id",
     PickWriteChangedEvent: "visual_id",
     AABBChangedEvent: "visual_id",
     MeshSectionChangedEvent: "visual_id",
@@ -121,6 +126,7 @@ _ENTITY_FIELD: dict[type, str] = {
     MaskedImagePickEvent: "source_id",
     LinesPickEvent: "source_id",
     MeshPickEvent: "source_id",
+    GaussianSplatPickEvent: "source_id",
     PointsPickEvent: "source_id",
 }
 

@@ -322,7 +322,7 @@ class QtClippingPlanesControls(VisualIdGroup):
 
         from cellier.gui.qt.visuals._chrome import titled_group
 
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._init_visual_ids(visual_id)
 
         self._content = QWidget(parent)
@@ -352,7 +352,7 @@ class QtClippingPlanesControls(VisualIdGroup):
             axis_names,
             bounds,
             planes,
-            self._id,
+            self.widget_id,
             self.changed.emit,
             self._show,
             data_store_id=data_store_id,

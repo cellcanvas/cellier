@@ -200,7 +200,7 @@ def test_panel_echo_filtered_by_source_id():
     """A DimsChangedEvent originating from the panel itself is ignored."""
     panel = _make_dims_panel()
     event = _dims_changed_event(
-        source_id=panel._id,
+        source_id=panel.widget_id,
         scene_id=panel._scene_id,
         displayed=(1, 2),
         slices={0: 7},
@@ -223,7 +223,7 @@ def test_panel_user_change_emits_dims_update_event():
     assert len(emitted) == 1
     event = emitted[0]
     assert isinstance(event, DimsUpdateEvent)
-    assert event.source_id == panel._id
+    assert event.source_id == panel.widget_id
     assert event.scene_id == panel._scene_id
     # Only the sliced axis 0 is reported; displayed axes 1, 2 are excluded.
     assert event.slice_indices == {0: 12}
@@ -250,7 +250,7 @@ def test_dims_panel_toggle_emits_dims_update_event():
     assert len(emitted) == 1
     event = emitted[0]
     assert isinstance(event, DimsUpdateEvent)
-    assert event.source_id == panel._id
+    assert event.source_id == panel.widget_id
     assert event.displayed_axes == (0, 1, 2)
     assert event.slice_indices is None
     # The controller stamps its echoed DimsChangedEvent with our own
@@ -299,7 +299,7 @@ def test_dims_panel_toggle_relabels_from_every_dims_event():
     assert panel.label == "Switch to 2D"
 
     echo_event = _dims_changed_event(
-        source_id=panel._id,
+        source_id=panel.widget_id,
         scene_id=panel._scene_id,
         displayed=(1, 2),
         slices={0: 99},
@@ -822,7 +822,7 @@ def test_aabb_widget_user_enabled_change_emits_aabb_update():
     assert len(emitted) == 1
     event = emitted[0]
     assert isinstance(event, AABBUpdateEvent)
-    assert event.source_id == widget._id
+    assert event.source_id == widget.widget_id
     assert event.visual_id == widget._visual_id
     assert event.field == "enabled"
     assert event.value is True

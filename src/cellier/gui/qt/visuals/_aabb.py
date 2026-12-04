@@ -81,7 +81,7 @@ class QtAABBWidget(VisualIdGroup):
         from cellier.gui.qt.visuals._chrome import titled_group
 
         # ── Cellier layer ────────────────────────────────────────────────────
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._init_visual_ids(visual_id)
         self._current_color = initial_color
 
@@ -162,7 +162,7 @@ class QtAABBWidget(VisualIdGroup):
     # ── Cellier layer: model → widget ────────────────────────────────────────
 
     def _on_aabb_changed(self, event) -> None:
-        if event.source_id == self._id:
+        if event.source_id == self.widget_id:
             return  # echo from our own change; ignore
         if event.field_name == "enabled":
             self._set_enabled(event.new_value)

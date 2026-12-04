@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-import anywidget
 import traitlets
 from psygnal import Signal
 
@@ -19,6 +18,7 @@ from cellier.gui._trail import (
     TRAIL_TOOLTIPS,
     enabled_label,
 )
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 from cellier.visuals._graph_memory import TrailConfig
 
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 _STATIC = Path(__file__).parent / "static"
 
 
-class AnywidgetTrailControls(VisualIdGroup, anywidget.AnyWidget):
+class AnywidgetTrailControls(VisualIdGroup, CellierAnyWidget):
     """Trail-window controls for one or more data axes of a graph visual.
 
     Mirrors ``QtTrailControls``: per offered axis, whether it has a window,
@@ -94,7 +94,7 @@ class AnywidgetTrailControls(VisualIdGroup, anywidget.AnyWidget):
             text={"labels": dict(TRAIL_LABELS), "tooltips": dict(TRAIL_TOOLTIPS)},
             **kwargs,
         )
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._init_visual_ids(visual_id)
         self._windows = windows
         self._enabled = enabled
@@ -134,7 +134,7 @@ class AnywidgetTrailControls(VisualIdGroup, anywidget.AnyWidget):
     # ── model -> widget ──────────────────────────────────────────────────────
 
     def _on_trail_changed(self, event: TrailChangedEvent) -> None:
-        if event.source_id == self._id:
+        if event.source_id == self.widget_id:
             return  # echo from our own change; ignore
         for axis in self._windows:
             window = event.trail.get(axis)
@@ -179,7 +179,7 @@ class AnywidgetTrailControls(VisualIdGroup, anywidget.AnyWidget):
             # object it adopts, so visuals must never share one.
             self.changed.emit(
                 TrailUpdateEvent(
-                    source_id=self._id,
+                    source_id=self.widget_id,
                     visual_id=visual_id,
                     axis=axis,
                     config=None if window is None else window.model_copy(),

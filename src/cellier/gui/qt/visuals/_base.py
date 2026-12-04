@@ -85,7 +85,7 @@ class QtAppearanceField:
         initial_value: Any = None,
         parent=None,
     ) -> None:
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._visual_ids = normalize_visual_ids(visual_id)
         self._spec = self._make_spec()
 
@@ -168,7 +168,7 @@ class QtAppearanceField:
     # ── model -> widget ──────────────────────────────────────────────────────
 
     def _on_inbound_event(self, event) -> None:
-        if event.source_id == self._id:
+        if event.source_id == self.widget_id:
             return  # echo from our own change; ignore
         value = self._spec.inbound_value(event)
         if value is NO_MATCH:
@@ -180,7 +180,9 @@ class QtAppearanceField:
     def _emit(self, value: Any) -> None:
         """Emit one update event per driven target, built by the spec."""
         for target_id in self._visual_ids:
-            self.changed.emit(self._spec.outbound_event(self._id, target_id, value))
+            self.changed.emit(
+                self._spec.outbound_event(self.widget_id, target_id, value)
+            )
 
     # ── Subclass seam ────────────────────────────────────────────────────────
 

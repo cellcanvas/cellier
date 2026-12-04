@@ -12,7 +12,8 @@
   manager), or by a fallback timer once an arrival has waited
   ``commit_fallback_s`` with no round.
 
-Everything runs on the loop's thread: there are no locks.
+Everything runs on the loop's thread: there are no locks.  Notebook hosts call
+from other threads; ``cellier.gui.anywidget._loop`` keeps those calls out.
 """
 
 from __future__ import annotations

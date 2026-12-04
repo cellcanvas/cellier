@@ -529,6 +529,7 @@ def test_composite_default_titles_match_the_shared_vocabulary():
     from cellier.gui.anywidget.visuals import (
         AnywidgetAABBWidget,
         AnywidgetClippingPlanesControls,
+        AnywidgetGaussianSplatControls,
         AnywidgetImageControls,
         AnywidgetLevelOfDetailControls,
         AnywidgetLoadingConfigControls,
@@ -548,6 +549,7 @@ def test_composite_default_titles_match_the_shared_vocabulary():
     from cellier.gui.qt.visuals import (
         QtAABBWidget,
         QtClippingPlanesControls,
+        QtGaussianSplatControls,
         QtImageControls,
         QtLevelOfDetailControls,
         QtLoadingConfigControls,
@@ -560,6 +562,7 @@ def test_composite_default_titles_match_the_shared_vocabulary():
 
     composites = {
         "image": (QtImageControls, AnywidgetImageControls),
+        "gaussian_splat": (QtGaussianSplatControls, AnywidgetGaussianSplatControls),
         "level_of_detail": (QtLevelOfDetailControls, AnywidgetLevelOfDetailControls),
         "aabb": (QtAABBWidget, AnywidgetAABBWidget),
         "trail": (QtTrailControls, AnywidgetTrailControls),
@@ -601,7 +604,8 @@ def test_every_valid_field_name_has_a_widget():
     assert FIELD_KINDS
     for visual_kind, fields in FIELD_KINDS.items():
         for field, kind in fields.items():
-            assert kind in APPEARANCE_FIELD_WIDGETS or kind == "image", (
+            composite = kind in ("image", "gaussian_splat")
+            assert kind in APPEARANCE_FIELD_WIDGETS or composite, (
                 f"{visual_kind}.{field} -> {kind} has no widget"
             )
 

@@ -38,8 +38,10 @@ Four things make this safe:
   literal), so shaders that never assign a new field emit 0 -- which is
   exactly "no outline key", and exactly "no written normal, reconstruct
   one instead".
-* ``ensure_target_size`` and ``clear`` walk ``_texture_info`` generically,
-  so resize and per-frame clearing need no extra handling.
+* ``ensure_target_size`` drops every texture generically, so a resize
+  needs no extra handling.  Clearing does: pygfx keeps its clear flags in a
+  private dict that ``Blender.clear`` walks, so `CellierBlender` keeps
+  its own flags for the extra targets and extends ``clear`` to set them.
 * Appending the targets last, in one fixed order, in all three methods
   keeps target-state order, attachment order and ``@location(N)`` aligned.
 
@@ -69,6 +71,10 @@ OUTLINE_ID_TARGET: str = "outline_id"
 
 #: Name of the per-pixel view-space normal target.
 NORMAL_TARGET: str = "normal"
+
+#: Name of pygfx's depth target.  It holds depth, stencil or both, as the
+#: renderer was configured; cellier only ever reads its depth aspect.
+DEPTH_TARGET: str = "depth_stencil"
 
 
 class ExtraTarget(NamedTuple):
@@ -140,7 +146,8 @@ class CellierBlender(Blender):
         which is only useful in tests -- a real canvas asks for the
         targets its enabled features need and pays for nothing else.
     **kwargs
-        Forwarded to ``Blender`` (``enable_pick``, ``enable_depth``).
+        Forwarded to ``Blender`` (``enable_pick``, ``enable_depth``,
+        ``enable_stencil``, ``color_precision``).
 
     Raises
     ------
@@ -174,13 +181,22 @@ class CellierBlender(Blender):
                     | wgpu.TextureUsage.COPY_SRC
                 ),
                 "is_used": False,
-                "clear": True,
             }
+        # True means the target is cleared the next time it is attached.
+        self._extra_clear: dict[str, bool] = {
+            target.name: True for target in self._extra_targets
+        }
 
     @property
     def extra_targets(self) -> tuple[ExtraTarget, ...]:
         """The extra targets this blender carries, in append order."""
         return self._extra_targets
+
+    def clear(self):
+        """Clear every target, the extra ones included, when next attached."""
+        super().clear()
+        for name in self._extra_clear:
+            self._extra_clear[name] = True
 
     # ------------------------------------------------------------------
     # Blender overrides -- each is super() plus the appended entries
@@ -211,11 +227,9 @@ class CellierBlender(Blender):
         """Append the extra attachments, honouring each one's clear flag."""
         attachments = super().get_color_attachments(pass_type)
         for target in self._extra_targets:
-            texinfo = self.texture_info[target.name]
-
             load_op = wgpu.LoadOp.load
-            if texinfo["clear"]:
-                texinfo["clear"] = False
+            if self._extra_clear[target.name]:
+                self._extra_clear[target.name] = False
                 load_op = wgpu.LoadOp.clear
 
             attachments.append(
@@ -383,10 +397,15 @@ def ensure_extra_targets(
         wanted |= have
     try:
         existing_info = existing.texture_info
+        # The depth target's format says which of depth and stencil the
+        # renderer was created with (both, one, or neither if it is absent).
+        depth_format = existing_info.get(DEPTH_TARGET, {}).get("format", "")
         replacement = CellierBlender(
             extra_targets=wanted,
             enable_pick="pick" in existing_info,
-            enable_depth="depth" in existing_info,
+            enable_depth="depth" in depth_format,
+            enable_stencil="stencil" in depth_format,
+            color_precision=getattr(renderer, "color_precision", "uint8"),
         )
         # Carry over any usage bits already granted on the blender being
         # replaced -- notably TEXTURE_BINDING on pick, which
@@ -402,6 +421,34 @@ def ensure_extra_targets(
     except (AttributeError, KeyError, TypeError, ValueError):
         return False
     return True
+
+
+def get_depth_view(
+    blender: Blender, usage: int = wgpu.TextureUsage.TEXTURE_BINDING
+) -> wgpu.GPUTextureView | None:
+    """Return a view on the depth aspect of *blender*'s depth target, or ``None``.
+
+    ``None`` means the target has not been created yet, or the renderer has
+    no depth.  The view selects the depth aspect explicitly: a combined
+    depth-stencil texture cannot be bound whole.
+
+    Parameters
+    ----------
+    blender : Blender
+        The blender holding the target.
+    usage : int
+        The ``wgpu.TextureUsage`` of the view.
+
+    Returns
+    -------
+    wgpu.GPUTextureView or None
+        The view, or ``None``.
+    """
+    texture = blender.get_texture(DEPTH_TARGET)
+    if texture is None or "depth" not in texture.format:
+        return None
+    aspect = "depth-only" if "stencil" in texture.format else "all"
+    return texture.create_view(usage=usage, aspect=aspect)
 
 
 def get_extra_target_view(

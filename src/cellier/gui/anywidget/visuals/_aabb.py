@@ -6,12 +6,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-import anywidget
 import traitlets
 from psygnal import Signal
 
 from cellier.events import AABBChangedEvent, AABBUpdateEvent, SubscriptionSpec
 from cellier.gui._appearance_fields import VisualIdGroup
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 
 if TYPE_CHECKING:
@@ -23,7 +23,7 @@ _STATIC = Path(__file__).parent / "static"
 _FIELDS = ("enabled", "line_width", "color")
 
 
-class AnywidgetAABBWidget(VisualIdGroup, anywidget.AnyWidget):
+class AnywidgetAABBWidget(VisualIdGroup, CellierAnyWidget):
     """Bidirectional AABB parameter controls wired to the event bus.
 
     Mirrors ``QtAABBWidget``: an *enabled* checkbox, a *line_width* number
@@ -87,7 +87,7 @@ class AnywidgetAABBWidget(VisualIdGroup, anywidget.AnyWidget):
             color=str(initial_color),
             **kwargs,
         )
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._init_visual_ids(visual_id)
         self._applying = False
         self.observe(self._on_trait_change, names=list(_FIELDS))
@@ -118,7 +118,7 @@ class AnywidgetAABBWidget(VisualIdGroup, anywidget.AnyWidget):
     # ── model -> widget ──────────────────────────────────────────────────────
 
     def _on_aabb_changed(self, event: AABBChangedEvent) -> None:
-        if event.source_id == self._id:
+        if event.source_id == self.widget_id:
             return  # echo from our own change; ignore
         if event.field_name not in _FIELDS:
             return

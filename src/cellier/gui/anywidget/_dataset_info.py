@@ -9,7 +9,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import anywidget
 import numpy as np
 import traitlets
 
@@ -19,6 +18,7 @@ from cellier.gui._dataset_info import (
     RowSection,
     dataset_info_from_path,
 )
+from cellier.gui.anywidget._loop import CellierAnyWidget
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -62,7 +62,7 @@ def _section_payload(section: Section) -> dict:
     raise TypeError(f"Unknown dataset-info section: {section!r}")
 
 
-class AnywidgetDatasetInfo(anywidget.AnyWidget):
+class AnywidgetDatasetInfo(CellierAnyWidget):
     """Read-only display widget for dataset metadata.
 
     Shows ``(label, value)`` rows as a table inside a collapsible

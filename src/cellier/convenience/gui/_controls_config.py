@@ -20,8 +20,9 @@ The order of the list is the order of the dock: to reorder the controls,
 move the lines; to drop one, delete its line.  Nothing is added that the
 list does not name, and there is no default list.
 
-An image's fields are drawn by one control, ``ImageControl``; every other
-visual's by ``FieldControls``, one control per name.  ``FIELD_KINDS`` holds
+An image's fields are drawn by one control, ``ImageControl``, and a
+Gaussian splat visual's by ``GaussianSplatControl``; every other visual's by
+``FieldControls``, one control per name.  ``FIELD_KINDS`` holds
 the field names of each kind of visual and ``ALLOWED_CONTROLS`` the models
 its list may hold; ``validate_controls`` checks a list against both when
 the visual is added.
@@ -36,6 +37,7 @@ import difflib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from cellier.gui._gaussian_splat_controls import FIT_PERCENTILE, GAUSSIAN_SPLAT_FIELDS
 from cellier.visuals._removed import REMOVED_CONTROL_KEYS
 
 if TYPE_CHECKING:
@@ -54,6 +56,7 @@ VisualKind = Literal[
     "points",
     "lines",
     "graph",
+    "gaussian_splat",
 ]
 """The kinds of visual, one per ``add_*`` method of the viewers."""
 
@@ -117,7 +120,10 @@ class ImageControl(Control):
         MaskedImage has no ``render_mode`` or ``attenuation`` and adds
         ``surface_thickness``, ``surface_placement``,
         ``surface_projection`` (shown in 3D), and the 2D band's
-        ``surface_min_width_px``, ``band_rays`` and ``band_cap``.
+        ``surface_min_width_px``, ``band_rays`` and ``band_cap``.  Every
+        image has ``depth_write``, a checkbox: whether the image hides what
+        is behind the voxels it shows.  It has no effect while several
+        channels are drawn together, which never write depth.
     colormap_names : list[str] or None
         Names available in the colormap dropdowns.  A curated list when
         ``None``.
@@ -164,8 +170,56 @@ class ImageControl(Control):
 
 
 @dataclass
+class GaussianSplatControl(Control):
+    """The Gaussian splat control: every localization field in one widget.
+
+    The shared settings, a group per channel, a "Fit to current view" button
+    and the highlight.
+
+    Parameters
+    ----------
+    fields : list[str]
+        The rows to show, e.g. ``["visible", "color", "contrast_limits"]``.
+        Required and not empty.  The list chooses rows; it does not order
+        them.  Shared: ``visible``, ``depth_projection`` (2D),
+        ``extra_sigma``, ``depth_test``, ``depth_falloff`` and
+        ``camera_motion`` (3D).  Per channel: ``channel_visible``, ``color``,
+        ``contrast_limits``, ``opacity``.  Others: ``fit_to_view``, a button
+        that sets the limits of every visible channel, and of the highlight,
+        from the pixels drawn now; and ``highlight``.
+    limits_range : tuple[float, float] or None
+        Bounds of the contrast sliders, in localizations per square data
+        unit.  ``None`` is 0 to twice the upper limit, and again whenever
+        the limits are set from outside the control.
+    channel_labels : dict[int, str] or None
+        Per-channel names.  The store's when ``None``.
+    decimals : int or None
+        Decimal places of the contrast limits.  ``None`` shows a thousandth
+        of the slider's bounds.
+    fit_percentile : float
+        The percentile of the lit pixels that ``fit_to_view`` makes the upper
+        limit.  Default 99.5.
+    """
+
+    fields: list[str]
+    limits_range: tuple[float, float] | None = None
+    channel_labels: dict[int, str] | None = None
+    decimals: int | None = None
+    fit_percentile: float = FIT_PERCENTILE
+
+    def __post_init__(self) -> None:
+        """Check the shape of ``fields`` and the numbers."""
+        self.fields = _check_fields(self.fields, type(self).__name__)
+        if not 0 < self.fit_percentile <= 100:
+            raise ValueError(
+                "GaussianSplatControl.fit_percentile must be over 0, at most 100, "
+                f"got {self.fit_percentile!r}."
+            )
+
+
+@dataclass
 class FieldControls(Control):
-    """One control per appearance field, for every visual but an image.
+    """One control per appearance field, for visuals with no control of their own.
 
     Parameters
     ----------
@@ -387,6 +441,8 @@ _IMAGE_FIELDS: dict[str, str] = {
     # the render mode.
     "slab_projection": "image",
     "projection_axes": "image",
+    # Whether the image hides what is drawn after it and behind it.
+    "depth_write": "image",
 }
 _LABELS_FIELDS: dict[str, str] = {
     "visible": "visible",
@@ -422,6 +478,7 @@ _MASKED_IMAGE_FIELDS: dict[str, str] = {
     "band_cap": "image",
     # 3D target loading.
     "target_bricks": "image",
+    "depth_write": "image",
 }
 
 FIELD_KINDS: dict[str, dict[str, str]] = {
@@ -459,6 +516,7 @@ FIELD_KINDS: dict[str, dict[str, str]] = {
         "edge_thickness": "edge_thickness",
         "edge_thickness_space": "edge_thickness_space",
     },
+    "gaussian_splat": dict.fromkeys(GAUSSIAN_SPLAT_FIELDS, "gaussian_splat"),
 }
 """Per visual kind: field name to the kind of control that drives it.
 
@@ -533,6 +591,17 @@ ALLOWED_CONTROLS: dict[str, tuple[type[Control], ...]] = {
     "points": (FieldControls, *_COMMON_CONTROLS),
     "lines": (FieldControls, *_COMMON_CONTROLS),
     "graph": (FieldControls, TrailControl, *_COMMON_CONTROLS),
+    # No outline or ambient occlusion: splats write no ids for either to read.
+    "gaussian_splat": (
+        GaussianSplatControl,
+        LevelOfDetailControl,
+        LoadingIndicator,
+        LoadingConfigControl,
+        BoundingBoxControl,
+        ClippingPlanesControl,
+        PickingControl,
+        DatasetInfoControl,
+    ),
 }
 """Per visual kind: the control models its ``controls=`` list may hold."""
 
@@ -547,6 +616,7 @@ _ADD_METHODS: dict[str, str] = {
     "points": "add_points",
     "lines": "add_lines",
     "graph": "add_graph",
+    "gaussian_splat": "add_gaussian_splat",
 }
 
 _ACCEPTED_FORMS = (
@@ -666,16 +736,22 @@ def validate_controls(controls: object, kind: str, name: str) -> list[Control] |
                 "once; a control is shown once."
             )
         seen.add(type(item))
-        if isinstance(item, (ImageControl, FieldControls)):
+        if isinstance(item, (ImageControl, FieldControls, GaussianSplatControl)):
             _check_field_names(item, kind, name)
     return list(controls) or None
 
 
 def _unavailable_hint(item: Control, kind: str) -> str:
     """One sentence saying what to use in place of *item*, or nothing."""
-    if isinstance(item, FieldControls) and ImageControl in ALLOWED_CONTROLS[kind]:
-        return " An image's fields are drawn by ImageControl(fields=[...])."
-    if isinstance(item, ImageControl):
+    allowed = ALLOWED_CONTROLS[kind]
+    if isinstance(item, (ImageControl, FieldControls, GaussianSplatControl)):
+        if ImageControl in allowed:
+            return " An image's fields are drawn by ImageControl(fields=[...])."
+        if GaussianSplatControl in allowed:
+            return (
+                " A Gaussian splat visual's fields are drawn by "
+                "GaussianSplatControl(fields=[...])."
+            )
         return " Use FieldControls([...]) for this visual's fields."
     if isinstance(item, MeshLodControl):
         return " It is for add_multiscale_mesh: an in-memory mesh has one level."

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
@@ -26,6 +27,7 @@ from cellier.render._cellier_blender import (
 )
 from cellier.render._outline import OutlinePass
 from cellier.render._pick_buffer import enable_pick_texture_binding
+from cellier.render._renderer import CellierRenderer
 from cellier.render._requests import DimsState, ReslicingRequest
 from cellier.render._ssao import SSAOPass
 from cellier.render._temporal_accumulation import TemporalAccumulationPass
@@ -40,8 +42,15 @@ if TYPE_CHECKING:
 
     from cellier.events._bus import EventBus
     from cellier.render._config import AmbientOcclusionConfig
+    from cellier.render._splat_pick import SplatHit
+    from cellier.render._splats import SplatNode
     from cellier.render.visuals._canvas_overlay import GFXCanvasOverlay
     from cellier.transform import RegionSelection
+
+# Held while a canvas draws.  pygfx keeps state for the whole process (one
+# camera uniform buffer, the pipeline caches, the upload registry), so canvases
+# on two threads, the sessions of ``marimo run``, must draw one at a time.
+_DRAW_LOCK = threading.RLock()
 
 
 def _no_draw() -> None:
@@ -195,7 +204,7 @@ class CanvasView:
         self._size = size
 
         self._canvas = self._create_canvas(parent, gui=gui, size=size)
-        self._renderer = gfx.WgpuRenderer(self._canvas)
+        self._renderer = CellierRenderer(self._canvas)
 
         # The pick texture ships without TEXTURE_BINDING, and its usage can
         # only be raised before the first draw -- so the grant happens here
@@ -423,9 +432,17 @@ class CanvasView:
             # made responsive below so the canvas fills whatever flex column
             # cellier's layout gives it (see AnywidgetBox's `min_width`, which is
             # set from this same `size` at the convenience layer).
+            from pygfx.renderers.wgpu import get_shared
             from rendercanvas.anywidget import RenderCanvas
 
-            class _CellierAnywidgetCanvas(RenderCanvas):
+            from cellier.gui.anywidget._loop import LoopOwned, canvas_group
+
+            # Two sessions of one process may both be the first to draw, and
+            # pygfx does not guard the creation of its shared device.
+            with _DRAW_LOCK:
+                get_shared()
+
+            class _CellierAnywidgetCanvas(LoopOwned, RenderCanvas):
                 """Notifies ``_cellier_on_resize`` on every real browser resize.
 
                 rendercanvas's ``_css_width`` traitlet is write-only from
@@ -439,6 +456,10 @@ class CanvasView:
                 pixel ratio) -- reused here instead of re-parsing a CSS
                 string.
                 """
+
+                # The canvas draws on the loop it is built on; see
+                # ``cellier.gui.anywidget._loop``.
+                _rc_canvas_group = canvas_group()
 
                 _cellier_closing = False
 
@@ -616,6 +637,7 @@ class CanvasView:
             pass
         finally:
             self._resize_filter = None
+        self._renderer.close()
 
     def capture_reslicing_request(
         self,
@@ -1169,6 +1191,37 @@ class CanvasView:
         """A press in this canvas: drop a gizmo capture whose release was lost."""
         drop_stale_gizmo_capture(event)
 
+    def pick_splats(
+        self, x: float, y: float, hit_object: gfx.WorldObject | None
+    ) -> SplatHit | None:
+        """The splat under the pointer, if it is on top of *hit_object*.
+
+        Parameters
+        ----------
+        x, y : float
+            The pointer, logical pixels from the top left.
+        hit_object : pygfx.WorldObject or None
+            What pygfx found there.
+        """
+        width, height = self._canvas.get_logical_size()
+        size = self._renderer._blender.size
+        if not (width > 0 and height > 0 and size):
+            return None
+        pixel = (int(x / width * size[0]), int(y / height * size[1]))
+        return self._renderer.pick_splats(pixel, hit_object)
+
+    def splat_densities(self, node: SplatNode) -> np.ndarray | None:
+        """What *node* added up to in the last frame, per square world unit.
+
+        ``(height, width, n_slots)``; ``None`` when it was not drawn here.
+
+        Parameters
+        ----------
+        node : SplatNode
+            A node of this canvas's scene.
+        """
+        return self._renderer.splat_densities(node)
+
     def invalidate_accumulation(self) -> None:
         """Discard the temporal accumulation history before the next frame.
 
@@ -1710,7 +1763,8 @@ class CanvasView:
             return
         self._drawing = True
         try:
-            self._draw_frame_inner()
+            with _DRAW_LOCK:
+                self._draw_frame_inner()
         finally:
             self._drawing = False
 
@@ -1788,6 +1842,7 @@ class CanvasView:
         if self._visual_lut_sync_fn is not None:
             self._visual_lut_sync_fn()
 
+        self._renderer.camera_moving = self.camera_moving and not self.is_capture
         scene = self._get_scene_fn(self._scene_id)
 
         # Plane gizmos are drawn in 3D only, after the scene and before the

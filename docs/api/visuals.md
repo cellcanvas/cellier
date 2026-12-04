@@ -86,6 +86,20 @@ example to show a time window.
 ::: cellier.visuals.MeshFlatAppearance
 ::: cellier.visuals.MeshPhongAppearance
 
+## Gaussian splats
+
+Single-molecule localizations drawn as Gaussians of light.  Build the store with
+[`build_levels`](data.md#cellier.data.build_levels) and the visual with
+`Viewer.add_gaussian_splat`.
+
+::: cellier.visuals.GaussianSplatVisual
+::: cellier.visuals.GaussianSplatAppearance
+::: cellier.visuals.GaussianSplatChannelAppearance
+::: cellier.visuals.GaussianSplatHighlight
+::: cellier.visuals.GaussianSplatSphere
+::: cellier.visuals.GaussianSplatBox
+::: cellier.visuals.GaussianSplatRenderConfig
+
 ## Overlays
 
 ### Canvas overlays

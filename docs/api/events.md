@@ -48,6 +48,9 @@ method filters on.
 | `on_canvas_connected`, `on_canvas_first_frame`, `on_scene_ready` | one-shot: the callback takes no argument |
 | `subscribe(event_type, callback, *, owner_id, entity_id=None)` | any event the controller emits, including the [other changes](#other-changes) below, which have no `on_*` method; not pick events |
 
+A widget changes the model by sending a request (an `*UpdateEvent`) and
+receives these events back; see [Writing a widget](widgets.md).
+
 ## Subscriptions
 
 ::: cellier.events.SubscriptionHandle
@@ -71,6 +74,8 @@ See [`CellierController.on_pick`](controller.md#cellier.CellierController.on_pic
 ::: cellier.events.LinesPickInfo
 ::: cellier.events.MeshPickEvent
 ::: cellier.events.MeshPickInfo
+::: cellier.events.GaussianSplatPickEvent
+::: cellier.events.GaussianSplatPickInfo
 ::: cellier.events.GraphPickEvent
 ::: cellier.events.GraphNodePickInfo
 ::: cellier.events.GraphEdgePickInfo
@@ -155,6 +160,8 @@ section's changes and filters on `section`.
 ::: cellier.events.SingleAppearanceChangedEvent
 ::: cellier.events.ChannelAppearanceChangedEvent
 ::: cellier.events.ImageCompositeChangedEvent
+::: cellier.events.GaussianSplatChannelsChangedEvent
+::: cellier.events.GaussianSplatHighlightChangedEvent
 ::: cellier.events.PickWriteChangedEvent
 ::: cellier.events.LoadingConfigChangedEvent
 ::: cellier.events.VisualRenderChangedEvent

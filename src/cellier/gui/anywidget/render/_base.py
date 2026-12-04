@@ -21,7 +21,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 from uuid import uuid4
 
-import anywidget
 import traitlets
 from psygnal import Signal
 
@@ -35,6 +34,7 @@ from cellier.gui._render_controls import (
     render_config_path,
     with_api_path,
 )
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 
 if TYPE_CHECKING:
@@ -79,7 +79,7 @@ def _read_dotted(model: Any, field: str) -> Any:
     return target
 
 
-class AnywidgetRenderConfigPanel(anywidget.AnyWidget):
+class AnywidgetRenderConfigPanel(CellierAnyWidget):
     """Base for a notebook panel driving one section of the render config.
 
     Subclasses set `section` and pass the live config section to
@@ -148,7 +148,7 @@ class AnywidgetRenderConfigPanel(anywidget.AnyWidget):
             title=title,
             **kwargs,
         )
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._config = config
         self._specs = {control.field: control for control in specs}
         self._applying = False
@@ -275,7 +275,7 @@ class AnywidgetRenderConfigPanel(anywidget.AnyWidget):
             value = [tuple(float(c) for c in entry) for entry in value]
         self.changed.emit(
             RenderConfigUpdateEvent(
-                source_id=self._id,
+                source_id=self.widget_id,
                 section=self.section,
                 field=field,
                 value=value,
@@ -287,7 +287,7 @@ class AnywidgetRenderConfigPanel(anywidget.AnyWidget):
     # ------------------------------------------------------------------
 
     def _on_render_config_changed(self, event: RenderConfigChangedEvent) -> None:
-        if event.source_id == self._id:
+        if event.source_id == self.widget_id:
             return  # echo from our own change; ignore
         if event.section != self.section:
             return  # another panel's section

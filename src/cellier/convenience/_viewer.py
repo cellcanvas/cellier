@@ -40,6 +40,10 @@ if TYPE_CHECKING:
     )
     from cellier.convenience.gui._controls_config import Control
     from cellier.data._base_data_store import BaseDataStore
+    from cellier.data.gaussian_splat import (
+        GaussianSplatMemoryStore,
+        GaussianSplatParquetStore,
+    )
     from cellier.data.graph._graph_memory_store import GraphMemoryStore
     from cellier.data.image._image_memory_store import ImageMemoryStore
     from cellier.data.label._label_memory_store import LabelMemoryStore
@@ -59,6 +63,13 @@ if TYPE_CHECKING:
     from cellier.transform import AffineTransform, AxisRef, BaseTransform
     from cellier.visuals import ClippingPlane, RenderPlane
     from cellier.visuals._base_visual import VisualOutline
+    from cellier.visuals._gaussian_splat import (
+        GaussianSplatAppearance,
+        GaussianSplatChannelAppearance,
+        GaussianSplatHighlight,
+        GaussianSplatRenderConfig,
+        GaussianSplatVisual,
+    )
     from cellier.visuals._graph_memory import (
         GraphAppearance,
         GraphVisual,
@@ -1896,6 +1907,78 @@ class Viewer(ControlsRegistryMixin, RenderSettingsMixin):
             ambient_occlusion=ambient_occlusion,
             pick_write=pick_write,
             clipping_planes=clipping_planes,
+        )
+        self._store_controls([visual.id], controls)
+        return visual
+
+    def add_gaussian_splat(
+        self,
+        data: GaussianSplatMemoryStore | GaussianSplatParquetStore | UUID,
+        channels: dict[int, GaussianSplatChannelAppearance],
+        appearance: GaussianSplatAppearance | None = None,
+        name: str = "gaussian_splat",
+        transform: BaseTransform | None = None,
+        controls: list[Control] | None = None,
+        *,
+        highlight: GaussianSplatHighlight | None = None,
+        pick_write: bool = True,
+        clipping_planes: Sequence[ClippingPlane] = (),
+        render_config: GaussianSplatRenderConfig | None = None,
+    ) -> GaussianSplatVisual:
+        """Add single-molecule localizations, drawn as Gaussians of light.
+
+        Parameters
+        ----------
+        data : GaussianSplatMemoryStore, GaussianSplatParquetStore or UUID
+            Backing data store or the UUID of an already-registered store.
+        channels : dict[int, GaussianSplatChannelAppearance]
+            How each channel is drawn, by its number in the store.  A channel
+            left out is not drawn or loaded.  Each needs ``contrast_limits``,
+            in localizations per square data unit, and a ``color``.
+            `estimate_contrast_limits` gives limits to start from.
+        appearance : GaussianSplatAppearance or None
+            Shared by the channels.  Defaults to ``GaussianSplatAppearance()``
+            when ``None``.
+        name : str
+            Human-readable label. Default ``"gaussian_splat"``.
+        transform : BaseTransform or None
+            Data-to-world transform. Defaults to identity when ``None``.
+        controls : list[Control] or None
+            The controls to show for this visual in the layout's docks: a
+            list of control models, drawn in the order of the list.  The
+            visual's fields are chosen with ``GaussianSplatControl([...])``.
+            ``None`` (default) or an empty list shows none.  The
+            models are `Control` and the ``*Control`` classes beside it.
+        highlight : GaussianSplatHighlight or None
+            Localizations set apart by where they are.  Default none.
+        pick_write : bool
+            Whether the localizations can be picked.  Default ``True``.
+        clipping_planes : Sequence[ClippingPlane]
+            Clipping planes, in the store's data coordinates: the visual is
+            drawn only on the kept side of every enabled plane.  Build them
+            from ``data.data_coordinate_systems[0]``.  They can be changed
+            later by assigning ``visual.clipping_planes``.  Default none.
+        render_config : GaussianSplatRenderConfig or None
+            GPU budget and loading.  Defaults to
+            ``GaussianSplatRenderConfig()`` when ``None``.
+
+        Returns
+        -------
+        GaussianSplatVisual
+        """
+        controls = validate_controls(controls, "gaussian_splat", name)
+        self._check_controls_docks(controls, name)
+        visual = self._controller.add_gaussian_splat(
+            self._resolve_data_store(data),
+            self._scene.id,
+            channels,
+            appearance,
+            name,
+            highlight=highlight,
+            transform=transform,
+            pick_write=pick_write,
+            clipping_planes=clipping_planes,
+            render_config=render_config,
         )
         self._store_controls([visual.id], controls)
         return visual

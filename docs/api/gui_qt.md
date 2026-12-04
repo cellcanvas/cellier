@@ -79,6 +79,10 @@ The data these are built from comes from the [toolkit-neutral helpers](gui.md#cl
     options:
       inherited_members: false
 
+## Gaussian splats
+
+::: cellier.gui.qt.visuals.QtGaussianSplatControls
+
 ## Meshes
 
 ::: cellier.gui.qt.visuals.QtMeshSectionControls

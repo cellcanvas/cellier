@@ -5,6 +5,7 @@ from typing import Union
 from pydantic import Field
 from typing_extensions import Annotated
 
+from cellier.visuals._gaussian_splat import GaussianSplatVisual
 from cellier.visuals._graph_memory import GraphVisual
 from cellier.visuals._image import MultiscaleImageVisual
 from cellier.visuals._image_memory import ImageVisual
@@ -27,6 +28,7 @@ VisualType = Annotated[
         MeshVisual,
         MultiscaleMeshVisual,
         GraphVisual,
+        GaussianSplatVisual,
     ],
     Field(discriminator="visual_type"),
 ]

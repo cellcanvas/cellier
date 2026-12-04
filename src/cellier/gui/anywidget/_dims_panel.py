@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-import anywidget
 import traitlets
 from psygnal import Signal
 
@@ -29,6 +28,7 @@ from cellier.gui._dims import (
     scene_toggle_axes,
     thickness_axes,
 )
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 
 if TYPE_CHECKING:
@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 _STATIC = Path(__file__).parent / "static"
 
 
-class AnywidgetDimsPanel(anywidget.AnyWidget):
+class AnywidgetDimsPanel(CellierAnyWidget):
     """Renders per-axis slice sliders and an optional 2D/3D toggle button.
 
     ``CellierController.connect_widget`` wires it the same way as the Qt
@@ -152,7 +152,7 @@ class AnywidgetDimsPanel(anywidget.AnyWidget):
             label=("Switch to 2D" if is_3d else "Switch to 3D") if has_toggle else "",
             **kwargs,
         )
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._scene_id = scene_id
         self._axis_values = coerced
         self._applying = False
@@ -250,7 +250,7 @@ class AnywidgetDimsPanel(anywidget.AnyWidget):
         # since it sent them.  The positions ride on the event rather than on
         # ``dims_state``: the render layer takes the region instead, but a
         # slider that something else moved still has to resync.
-        if event.source_id != self._id:
+        if event.source_id != self.widget_id:
             new_slices = dict(self.slice_indices)
             for axis, value in event.slice_indices.items():
                 new_slices[str(axis)] = float(value)
@@ -310,7 +310,7 @@ class AnywidgetDimsPanel(anywidget.AnyWidget):
             return
         self.changed.emit(
             DimsUpdateEvent(
-                source_id=self._id,
+                source_id=self.widget_id,
                 scene_id=self._scene_id,
                 slice_indices=updates,
                 displayed_axes=None,
@@ -334,7 +334,7 @@ class AnywidgetDimsPanel(anywidget.AnyWidget):
             return
         self.changed.emit(
             DimsUpdateEvent(
-                source_id=self._id,
+                source_id=self.widget_id,
                 scene_id=self._scene_id,
                 slice_indices=None,
                 displayed_axes=None,
@@ -394,7 +394,7 @@ class AnywidgetDimsPanel(anywidget.AnyWidget):
             self._applying = False
         self.changed.emit(
             DimsUpdateEvent(
-                source_id=self._id,
+                source_id=self.widget_id,
                 scene_id=self._scene_id,
                 slice_indices=None,
                 displayed_axes=None,
@@ -409,7 +409,7 @@ class AnywidgetDimsPanel(anywidget.AnyWidget):
         self._scope_open = True
         self.changed.emit(
             DimsInteractionUpdateEvent(
-                source_id=self._id, scene_id=self._scene_id, phase="begin"
+                source_id=self.widget_id, scene_id=self._scene_id, phase="begin"
             )
         )
 
@@ -419,7 +419,7 @@ class AnywidgetDimsPanel(anywidget.AnyWidget):
         self._scope_open = False
         self.changed.emit(
             DimsInteractionUpdateEvent(
-                source_id=self._id, scene_id=self._scene_id, phase="end"
+                source_id=self.widget_id, scene_id=self._scene_id, phase="end"
             )
         )
 
@@ -438,7 +438,7 @@ class AnywidgetDimsPanel(anywidget.AnyWidget):
         try:
             self.changed.emit(
                 DimsUpdateEvent(
-                    source_id=self._id,
+                    source_id=self.widget_id,
                     scene_id=self._scene_id,
                     slice_indices=None,
                     displayed_axes=tuple(target_displayed),

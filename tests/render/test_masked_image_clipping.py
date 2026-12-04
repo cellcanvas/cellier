@@ -28,7 +28,11 @@ from pygfx.renderers.wgpu import get_shared
 from rendercanvas.offscreen import RenderCanvas
 
 from cellier.convenience.capture import _wait_until_loaded
-from cellier.render._cellier_blender import NORMAL_TARGET, ensure_extra_targets
+from cellier.render._cellier_blender import (
+    DEPTH_TARGET,
+    NORMAL_TARGET,
+    ensure_extra_targets,
+)
 from cellier.render.scheduling import ChunkClass
 from cellier.render.visuals._masked_image import value_clipping_planes
 from cellier.visuals import ClippingPlane, MaskedImageSingleAppearance
@@ -360,7 +364,7 @@ def test_pick_depth_and_normal_targets_equal_plain_iso(tmp_path, kind):
         ),
         render_config=masked_config(),
     )
-    names = ("pick", "depth", NORMAL_TARGET)
+    names = ("pick", DEPTH_TARGET, NORMAL_TARGET)
     try:
         load(viewer, size=(SIZE, SIZE))
         material = gfx_visual(viewer, model.id)._slots[0].material_3d

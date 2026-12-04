@@ -9,6 +9,7 @@ import anywidget
 import traitlets
 
 from cellier.gui.anywidget._container import _refs_from_json, _refs_to_json
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 
 if TYPE_CHECKING:
@@ -17,7 +18,7 @@ if TYPE_CHECKING:
 _STATIC = Path(__file__).parent / "static"
 
 
-class AnywidgetCollapsibleSection(anywidget.AnyWidget):
+class AnywidgetCollapsibleSection(CellierAnyWidget):
     """A ``<details>`` section whose body mounts child anywidgets.
 
     Mirrors ``QtCollapsibleSection``.  Local UI state rather than a model

@@ -1254,6 +1254,22 @@ class RenderManager:
                     scene_id, hit_object, event.pick_info, canvas_id
                 )
 
+        # Splats write no pick ids, so they are looked for beside pygfx's pick.
+        details_wanted = self._pick_details_enabled.get(canvas_id, False)
+        if details_wanted or event.type == "pointer_down":
+            splat = canvas_view.pick_splats(event.x, event.y, hit_object)
+            if splat is not None:
+                hit_visual_id = self._scenes[scene_id].get_visual_id_for_node(
+                    splat.node
+                )
+                pick_details = None
+                if details_wanted and hit_visual_id is not None:
+                    pick_details = (
+                        self._scenes[scene_id]
+                        .get_visual(hit_visual_id)
+                        .pick_info(splat.instance, splat.mass_share, splat.n_rows)
+                    )
+
         _ACTION = {
             "pointer_down": "press",
             "pointer_up": "release",

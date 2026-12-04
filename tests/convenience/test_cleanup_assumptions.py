@@ -177,7 +177,7 @@ def test_appearance_echo_filter_drops_every_echo_under_fanout():
 
     for visual in visuals:
         viewer.controller.update_appearance_field(
-            visual.id, "interpolation", "linear", source_id=widget._id
+            visual.id, "interpolation", "linear", source_id=widget.widget_id
         )
 
     assert [v.appearance.interpolation for v in visuals] == ["linear"] * 2
@@ -235,7 +235,7 @@ def test_aabb_echo_filter_drops_every_echo_under_fanout():
 
     for visual in visuals:
         viewer.controller.update_aabb_field(
-            visual.id, "enabled", True, source_id=widget._id
+            visual.id, "enabled", True, source_id=widget.widget_id
         )
 
     assert [v.aabb.enabled for v in visuals] == [True, True]

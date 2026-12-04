@@ -17,7 +17,7 @@ import pytest
 
 from cellier.controller import CellierController
 from cellier.data.image._image_memory_store import ImageMemoryStore
-from cellier.gui._image_controls import image_control_values
+from cellier.gui._image_controls import image_control_values, row_visible
 from cellier.scene.dims import spatial_axes
 from cellier.visuals import (
     ImageVisual,
@@ -366,3 +366,82 @@ def test_anywidget_decimals_trait_carries_the_configured_value(any_controls):
     assert any_controls(visual.id, _values(visual)).decimals == 2
     values = image_control_values(visual, fields=_FIELDS, decimals=0)
     assert any_controls(visual.id, values).decimals == 0
+
+
+# ---------------------------------------------------------------------------
+# The depth-write row, on both toolkits
+# ---------------------------------------------------------------------------
+
+_DEPTH_FIELDS = [*_FIELDS, "depth_write"]
+
+
+def _depth_values(visual):
+    return image_control_values(visual, fields=_DEPTH_FIELDS, clim_range=(0.0, 1.0))
+
+
+@pytest.mark.parametrize("kind", ["memory", "multiscale"])
+@pytest.mark.parametrize("depth_write", [True, False])
+def test_the_depth_row_is_seeded_from_the_model_only_when_asked_for(kind, depth_write):
+    """A control that does not name the field is unchanged."""
+    if kind == "memory":
+        visual = ImageVisual(name="m", data_store_id="s")
+    else:
+        visual = _multiscale_model()
+    visual.appearance.depth_write = depth_write
+
+    assert _depth_values(visual)["shared"]["depth_write"] is depth_write
+    assert "depth_write" not in _values(visual)["shared"]
+
+
+@pytest.mark.parametrize("n_displayed", [2, 3])
+def test_the_depth_row_shows_in_2d_and_3d(n_displayed):
+    assert row_visible("depth_write", ["mip"], n_displayed) is True
+
+
+def test_qt_depth_row_writes_the_model_and_follows_it(qt_controls):
+    controller, visual = _image()
+    widget = _connect(
+        controller,
+        qt_controls(visual.id, _depth_values(visual)),
+    )
+    box = widget._controls[("shared", None, "depth_write")]
+    assert box.isChecked() is True
+
+    box.setChecked(False)
+    assert visual.appearance.depth_write is False
+    assert visual.appearance.visible is True, "only its own field is written"
+
+    controller.update_appearance_field(visual.id, "depth_write", True)
+    assert box.isChecked() is True
+
+
+def test_qt_has_no_depth_row_unless_asked_for(qt_controls):
+    _controller, visual = _image()
+    widget = qt_controls(visual.id, _values(visual))
+    assert ("shared", None, "depth_write") not in widget._controls
+
+
+def test_anywidget_depth_row_writes_the_model_and_follows_it(any_controls):
+    controller, visual = _image()
+    widget = _connect(
+        controller,
+        any_controls(visual.id, _depth_values(visual)),
+    )
+    assert "depth_write" in widget.fields
+    assert widget.shared["depth_write"] is True
+
+    widget.shared = {**widget.shared, "depth_write": False}
+    assert visual.appearance.depth_write is False
+    assert visual.appearance.visible is True, "only its own field is written"
+
+    controller.update_appearance_field(visual.id, "depth_write", True)
+    assert widget.shared["depth_write"] is True
+
+
+def test_anywidget_without_the_depth_row_ignores_the_field(any_controls):
+    controller, visual = _image()
+    widget = _connect(controller, any_controls(visual.id, _values(visual)))
+
+    controller.update_appearance_field(visual.id, "depth_write", False)
+
+    assert "depth_write" not in widget.shared

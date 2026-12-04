@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-import anywidget
 import traitlets
 from psygnal import Signal
 
@@ -18,6 +17,7 @@ from cellier.gui._loading import (
     loading_config_fields,
     to_control_value,
 )
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 
 if TYPE_CHECKING:
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 _STATIC = Path(__file__).parent / "static"
 
 
-class AnywidgetLoadingConfigControls(VisualIdGroup, anywidget.AnyWidget):
+class AnywidgetLoadingConfigControls(VisualIdGroup, CellierAnyWidget):
     """Every ``ProgressiveLoadingConfig`` field of a multiscale visual.
 
     Mirrors ``QtLoadingConfigControls``.  The front end draws one row per
@@ -80,10 +80,10 @@ class AnywidgetLoadingConfigControls(VisualIdGroup, anywidget.AnyWidget):
             fields=[field._asdict() for field in loading_config_fields(n_levels)],
             **kwargs,
         )
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._init_visual_ids(visual_id)
         self._editor = LoadingConfigEditor(
-            self._visual_ids, loading, self._id, self.changed.emit, self._show
+            self._visual_ids, loading, self.widget_id, self.changed.emit, self._show
         )
         self._show(dict(loading), "")
         self.observe(self._on_edit, names="edit")

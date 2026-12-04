@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-import anywidget
 import traitlets
 from psygnal import Signal
 
@@ -38,6 +37,7 @@ from cellier.gui._image_controls import (
     mode_values,
     validate_n_displayed_dimensions,
 )
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 
 if TYPE_CHECKING:
@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 _STATIC = Path(__file__).parent / "static"
 
 
-class AnywidgetImageControls(VisualIdGroup, anywidget.AnyWidget):
+class AnywidgetImageControls(VisualIdGroup, CellierAnyWidget):
     """Bidirectional image appearance control for the anywidget GUI.
 
     One control per image visual (or per group of ``OrthoViewer`` panel
@@ -193,7 +193,7 @@ class AnywidgetImageControls(VisualIdGroup, anywidget.AnyWidget):
             **kwargs,
         )
         self._scene_ids = tuple(scene_ids)
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._init_visual_ids(visual_id)
         self._applying = False
         self.observe(self._on_dict_change, names=["shared", "single", "channels"])
@@ -233,7 +233,9 @@ class AnywidgetImageControls(VisualIdGroup, anywidget.AnyWidget):
     def _emit(self, page: str, field: str, value: Any, channel: int | None = None):
         for visual_id in self._visual_ids:
             self.changed.emit(
-                image_update_event(self._id, visual_id, page, field, value, channel)
+                image_update_event(
+                    self.widget_id, visual_id, page, field, value, channel
+                )
             )
 
     def _on_dict_change(self, change) -> None:
@@ -258,7 +260,9 @@ class AnywidgetImageControls(VisualIdGroup, anywidget.AnyWidget):
         try:
             for visual_id in self._visual_ids:
                 self.changed.emit(
-                    ImageCompositeUpdateEvent(self._id, visual_id, bool(change["new"]))
+                    ImageCompositeUpdateEvent(
+                        self.widget_id, visual_id, bool(change["new"])
+                    )
                 )
         except Exception:
             self._set_trait("composite", bool(change["old"]))
@@ -282,7 +286,7 @@ class AnywidgetImageControls(VisualIdGroup, anywidget.AnyWidget):
             self.n_displayed_dimensions = n
 
     def _on_event(self, event) -> None:
-        if event.source_id == self._id:
+        if event.source_id == self.widget_id:
             return
         target = inbound_target(event)
         if target is None:

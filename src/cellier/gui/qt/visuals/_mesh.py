@@ -194,7 +194,7 @@ class QtMeshSectionControls(VisualIdGroup):
 
         from cellier.gui.qt.visuals._chrome import titled_group
 
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._init_visual_ids(visual_id)
 
         content = QWidget(parent)
@@ -244,7 +244,7 @@ class QtMeshSectionControls(VisualIdGroup):
         )
         holder_layout.addWidget(self._group)
         self._editor = MeshSectionEditor(
-            self._visual_ids, section, self._id, self.changed.emit, self._show
+            self._visual_ids, section, self.widget_id, self.changed.emit, self._show
         )
         self._show(dict(section), "")
         self._visibility = SectionVisibility(

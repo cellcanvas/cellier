@@ -189,7 +189,12 @@ def _fake_canvas_view():
         local=SimpleNamespace(position=(0.0, 0.0, 0.0)),
     )
     canvas = SimpleNamespace(get_logical_size=lambda: (100, 100))
-    return SimpleNamespace(_canvas=canvas, _camera=camera, _dim="2d")
+    return SimpleNamespace(
+        _canvas=canvas,
+        _camera=camera,
+        _dim="2d",
+        pick_splats=lambda x, y, hit_object: None,
+    )
 
 
 def _render_manager_with_canvas():

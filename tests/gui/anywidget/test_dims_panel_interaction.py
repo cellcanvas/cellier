@@ -45,7 +45,7 @@ def _record(panel) -> list[tuple]:
 
     def on_changed(event) -> None:
         if isinstance(event, DimsInteractionUpdateEvent):
-            assert event.source_id == panel._id
+            assert event.source_id == panel.widget_id
             log.append((event.phase,))
         elif isinstance(event, DimsUpdateEvent):
             log.append(("tick", dict(event.slice_indices), event.interactive))

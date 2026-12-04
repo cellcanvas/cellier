@@ -108,7 +108,7 @@ def test_edit_emits_one_update_event_per_visual_id(qtbot):
     assert [event.visual_id for event in emitted] == ids
     assert {event.field for event in emitted} == {"wireframe"}
     assert {event.value for event in emitted} == {True}
-    assert {event.source_id for event in emitted} == {widget._id}
+    assert {event.source_id for event in emitted} == {widget.widget_id}
 
 
 def test_inbound_change_applies_without_reemitting(qtbot):
@@ -130,7 +130,7 @@ def test_inbound_echo_filtered_by_source_id(qtbot):
     qtbot.addWidget(widget.widget)
 
     widget._on_inbound_event(
-        _appearance_event(visual_id, "wireframe", True, source_id=widget._id)
+        _appearance_event(visual_id, "wireframe", True, source_id=widget.widget_id)
     )
 
     assert widget.value is False  # unchanged

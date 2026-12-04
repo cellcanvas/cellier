@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 from uuid import uuid4
 
-import anywidget
 import traitlets
 from psygnal import Signal
 
@@ -40,6 +39,7 @@ from cellier.gui._render_controls import (
     visual_path,
     with_api_path,
 )
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 
 if TYPE_CHECKING:
@@ -64,7 +64,7 @@ def _choice_options(choices, auto_suffix: str = "") -> list[list]:
     return options
 
 
-class AnywidgetVisualRenderPanel(anywidget.AnyWidget):
+class AnywidgetVisualRenderPanel(CellierAnyWidget):
     """Base for a notebook panel driving one visual's screen-space settings.
 
     Parameters
@@ -109,7 +109,7 @@ class AnywidgetVisualRenderPanel(anywidget.AnyWidget):
             values=self._serialise(values),
             **kwargs,
         )
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._visual_ids = list(visual_ids)
         self._applying = False
         self.observe(self._on_values_change, names=["values"])
@@ -213,7 +213,7 @@ class AnywidgetVisualRenderPanel(anywidget.AnyWidget):
             for visual_id in self._visual_ids:
                 self.changed.emit(
                     VisualRenderUpdateEvent(
-                        source_id=self._id,
+                        source_id=self.widget_id,
                         visual_id=visual_id,
                         field=field,
                         value=value,
@@ -247,7 +247,7 @@ class AnywidgetVisualRenderPanel(anywidget.AnyWidget):
     # ------------------------------------------------------------------
 
     def _on_visual_render_changed(self, event: VisualRenderChangedEvent) -> None:
-        if event.source_id == self._id:
+        if event.source_id == self.widget_id:
             return
         self._apply(event.field_name, event.new_value)
 
@@ -383,6 +383,6 @@ class AnywidgetVisualPickingControls(AnywidgetVisualRenderPanel):
         ]
 
     def _on_pick_write_changed(self, event: PickWriteChangedEvent) -> None:
-        if event.source_id == self._id:
+        if event.source_id == self.widget_id:
             return
         self._apply("pick_write", event.pick_write)

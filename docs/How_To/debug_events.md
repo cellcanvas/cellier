@@ -32,20 +32,20 @@ event of that type regardless of which entity changed.
 
 Every event carries a `source_id` — the UUID of the object that triggered the
 change. GUI widgets use this to prevent a loop where its own update event triggers an update. That is, the
-widget checks `if event.source_id == self._id: return` to ignore changes it
+widget checks `if event.source_id == self.widget_id: return` to ignore changes it
 caused itself.
 
 `source_id` is injected via a `ContextVar` side-channel in the three controller
 mutation methods:
 
 ```python
-controller.update_slice_indices(scene_id, {0: 5}, source_id=widget._id)
-controller.update_appearance_field(visual_id, "clim", (0.0, 1.0), source_id=widget._id)
-controller.update_aabb_field(visual_id, "enabled", True, source_id=widget._id)
+controller.update_slice_indices(scene_id, {0: 5}, source_id=widget.widget_id)
+controller.update_appearance_field(visual_id, "clim", (0.0, 1.0), source_id=widget.widget_id)
+controller.update_aabb_field(visual_id, "enabled", True, source_id=widget.widget_id)
 ```
 
 If a model field is mutated directly (bypassing these methods), `source_id`
-falls back to the controller's own `._id`.
+falls back to the controller's own id.
 
 ---
 
@@ -151,7 +151,7 @@ A slider moving its contrast-limits produces three lines:
 [SOURCE_ID] reset  field=clim  visual=9c1b...
 ```
 
-- `set` — `update_appearance_field` was called with `source_id=widget._id`.
+- `set` — `update_appearance_field` was called with `source_id=widget.widget_id`.
 - `bridge` — the psygnal handler fired, read the `ContextVar`, and resolved the
   source. `override_active=True` confirms it came from a controller method.
 - `reset` — the `ContextVar` was restored after the mutation.
@@ -214,11 +214,11 @@ redundant work.
    ```
 2. Check `override_active` in the `bridge` line. If it is `False`, the mutation
    bypassed `update_appearance_field` and `source_id` was set to the
-   controller's ID — the widget's `if event.source_id == self._id` check will
+   controller's ID — the widget's `if event.source_id == self.widget_id` check will
    never match.
-3. Confirm the widget passes its own `._id` as `source_id`:
+3. Confirm the widget passes its own `widget_id` as `source_id`:
    ```python
-   controller.update_appearance_field(visual_id, "clim", value, source_id=self._id)
+   controller.update_appearance_field(visual_id, "clim", value, source_id=self.widget_id)
    ```
    Not passing `source_id` defaults to the controller's ID, which no widget
    will match.
@@ -250,11 +250,11 @@ To diagnose:
 widget itself caused the change.
 
 Enable source ID logging and compare the `resolved_source` in the `bridge` line
-against `widget._id`. Common causes:
+against `widget.widget_id`. Common causes:
 
 - The widget passed a different UUID to `source_id` than the one it uses in
-  the `if event.source_id == self._id` check.
+  the `if event.source_id == self.widget_id` check.
 - Two different widget instances share the same model visual but each have their
-  own `._id`. Widget A's change arrives at widget B with `source_id=A._id`,
+  own `widget_id`. Widget A's change arrives at widget B with `source_id=A.widget_id`,
   which B does not filter — this is correct behaviour. The `blockSignals` guard
   in B's `_set_value` prevents the cascade.

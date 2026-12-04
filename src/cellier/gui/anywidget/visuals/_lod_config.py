@@ -6,12 +6,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-import anywidget
 import traitlets
 from psygnal import Signal
 
 from cellier.gui._appearance_fields import VisualIdGroup
 from cellier.gui._lod import LOD_CONFIG_TITLE, LodConfigEditor, lod_config_fields
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 
 if TYPE_CHECKING:
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 _STATIC = Path(__file__).parent / "static"
 
 
-class AnywidgetLodConfigControls(VisualIdGroup, anywidget.AnyWidget):
+class AnywidgetLodConfigControls(VisualIdGroup, CellierAnyWidget):
     """The level-of-detail settings of a multiscale mesh.
 
     The notebook counterpart of `cellier.gui.qt.visuals.QtLodConfigControls`: one
@@ -69,10 +69,10 @@ class AnywidgetLodConfigControls(VisualIdGroup, anywidget.AnyWidget):
         super().__init__(
             fields=[field._asdict() for field in lod_config_fields()], **kwargs
         )
-        self._id = uuid4()
+        self.widget_id = uuid4()
         self._init_visual_ids(visual_id)
         self._editor = LodConfigEditor(
-            self._visual_ids, lod, self._id, self.changed.emit, self._show
+            self._visual_ids, lod, self.widget_id, self.changed.emit, self._show
         )
         self._show(dict(lod), "")
         self.observe(self._on_edit, names="edit")

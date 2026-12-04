@@ -5,10 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import anywidget
 import traitlets
 from psygnal import Signal
 
+from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 
 if TYPE_CHECKING:
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 _VISUALS_STATIC = Path(__file__).parent / "visuals" / "static"
 
 
-class AnywidgetTargetSelector(anywidget.AnyWidget):
+class AnywidgetTargetSelector(CellierAnyWidget):
     """A labelled select choosing which configured visual a dock drives.
 
     Mirrors ``QtTargetSelector``.  Local UI state rather than a model control:

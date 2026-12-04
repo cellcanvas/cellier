@@ -61,7 +61,10 @@ def _render(viewer, host_cls):
 def _subscriptions_of(viewer, widget) -> list:
     bus = viewer.controller._outgoing_events
     return [
-        sub for subs in bus._subs.values() for sub in subs if sub.owner_id == widget._id
+        sub
+        for subs in bus._subs.values()
+        for sub in subs
+        if sub.owner_id == widget.widget_id
     ]
 
 
