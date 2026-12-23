@@ -55,8 +55,8 @@ if TYPE_CHECKING:
     from cellier.convenience.gui._controls_config import Control
     from cellier.data._base_data_store import BaseDataStore
     from cellier.data.gaussian_splat import (
-        GaussianSplatMemoryStore,
         GaussianSplatParquetStore,
+        MultiscaleGaussianSplatMemoryStore,
     )
     from cellier.data.graph._graph_memory_store import GraphMemoryStore
     from cellier.data.image._image_memory_store import ImageMemoryStore
@@ -77,11 +77,11 @@ if TYPE_CHECKING:
     from cellier.visuals import ClippingPlane, RenderPlane
     from cellier.visuals._base_visual import VisualOutline
     from cellier.visuals._gaussian_splat import (
-        GaussianSplatAppearance,
         GaussianSplatChannelAppearance,
         GaussianSplatHighlight,
-        GaussianSplatRenderConfig,
-        GaussianSplatVisual,
+        MultiscaleGaussianSplatAppearance,
+        MultiscaleGaussianSplatRenderConfig,
+        MultiscaleGaussianSplatVisual,
     )
     from cellier.visuals._graph_memory import (
         GraphAppearance,
@@ -1734,24 +1734,24 @@ class OrthoViewer(ControlsRegistryMixin, RenderSettingsMixin):
         self._record_controls(visuals, controls, name)
         return visuals
 
-    def add_gaussian_splat(
+    def add_gaussian_splat_multiscale(
         self,
-        data: GaussianSplatMemoryStore | GaussianSplatParquetStore | UUID,
+        data: MultiscaleGaussianSplatMemoryStore | GaussianSplatParquetStore | UUID,
         channels: dict[int, GaussianSplatChannelAppearance],
-        appearance: GaussianSplatAppearance | None = None,
-        name: str = "gaussian_splat",
+        appearance: MultiscaleGaussianSplatAppearance | None = None,
+        name: str = "multiscale_gaussian_splat",
         transform: BaseTransform | None = None,
         controls: list[Control] | None = None,
         *,
         highlight: GaussianSplatHighlight | None = None,
         clipping_planes: Sequence[ClippingPlane] = (),
-        render_config: GaussianSplatRenderConfig | None = None,
-    ) -> dict[str, GaussianSplatVisual]:
+        render_config: MultiscaleGaussianSplatRenderConfig | None = None,
+    ) -> dict[str, MultiscaleGaussianSplatVisual]:
         """Add localizations to every panel from a single data store.
 
         With the default ``depth_projection="full"`` each 2D panel adds up
         every depth, so the spatial sliders do not change what the 2D panels
-        draw of them.  Pass ``GaussianSplatAppearance(
+        draw of them.  Pass ``MultiscaleGaussianSplatAppearance(
         depth_projection="slab")`` for panels that draw the scene's slab.
         The sliders of sliced axes always apply.
 
@@ -1760,14 +1760,14 @@ class OrthoViewer(ControlsRegistryMixin, RenderSettingsMixin):
 
         Parameters
         ----------
-        data : GaussianSplatMemoryStore, GaussianSplatParquetStore or UUID
+        data : MultiscaleGaussianSplatMemoryStore, GaussianSplatParquetStore or UUID
             Backing data store or the UUID of an already-registered store.
         channels : dict[int, GaussianSplatChannelAppearance]
             How each channel is drawn, by its number in the store.  A channel
             left out is not drawn or loaded.  Each panel gets copies.
-        appearance : GaussianSplatAppearance or None
+        appearance : MultiscaleGaussianSplatAppearance or None
             Shared by the channels; each panel gets a copy.  Defaults to
-            ``GaussianSplatAppearance()`` when ``None``.
+            ``MultiscaleGaussianSplatAppearance()`` when ``None``.
         name : str
             Base label; each panel's visual is named ``f"{name}_{key}"``.
         transform : BaseTransform or None
@@ -1788,19 +1788,19 @@ class OrthoViewer(ControlsRegistryMixin, RenderSettingsMixin):
             drawn only on the kept side of every enabled plane.  Build them
             from ``data.data_coordinate_systems[0]``.  They can be changed
             later by assigning ``visual.clipping_planes``.  Default none.
-        render_config : GaussianSplatRenderConfig or None
+        render_config : MultiscaleGaussianSplatRenderConfig or None
             GPU budget and loading.  Defaults to
-            ``GaussianSplatRenderConfig()`` when ``None``.
+            ``MultiscaleGaussianSplatRenderConfig()`` when ``None``.
 
         Returns
         -------
-        dict[str, GaussianSplatVisual]
+        dict[str, MultiscaleGaussianSplatVisual]
         """
         store = self._resolve_data_store(data)
-        controls = validate_controls(controls, "gaussian_splat", name)
+        controls = validate_controls(controls, "multiscale_gaussian_splat", name)
         self._check_controls_docks(controls, name)
         visuals = self._fan_out(
-            lambda key, scene: self._controller.add_gaussian_splat(
+            lambda key, scene: self._controller.add_gaussian_splat_multiscale(
                 store,
                 scene.id,
                 _copy_channels(channels),

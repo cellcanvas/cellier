@@ -25,7 +25,7 @@ from cellier.render.visuals._gaussian_splat_plan import (
 from cellier.render.visuals._gaussian_splat_pool import PAGE_BYTES, join_runs
 from cellier.visuals import (
     GaussianSplatChannelAppearance,
-    GaussianSplatRenderConfig,
+    MultiscaleGaussianSplatRenderConfig,
     ProgressiveLoadingConfig,
 )
 from tests.render import _gaussian_splat_scene as scenes
@@ -418,7 +418,7 @@ def checked(data, rows_per_cell, offscreen_renderer, monkeypatch):
             size=(200, 150),
             transform=np.eye(5),
             channels=_channels(),
-            render_config=GaussianSplatRenderConfig(**config),
+            render_config=MultiscaleGaussianSplatRenderConfig(**config),
         )
         scene.paintings = seen
         return scene

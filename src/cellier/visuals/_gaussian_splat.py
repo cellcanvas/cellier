@@ -12,13 +12,13 @@ from cellier.visuals._base_visual import BaseVisual, VisualOutline
 from cellier.visuals._loading import ProgressiveLoadingConfig
 
 __all__ = [
-    "GaussianSplatAppearance",
     "GaussianSplatBox",
     "GaussianSplatChannelAppearance",
     "GaussianSplatHighlight",
-    "GaussianSplatRenderConfig",
     "GaussianSplatSphere",
-    "GaussianSplatVisual",
+    "MultiscaleGaussianSplatAppearance",
+    "MultiscaleGaussianSplatRenderConfig",
+    "MultiscaleGaussianSplatVisual",
 ]
 
 
@@ -42,7 +42,7 @@ def _check_color(color: str) -> str:
     return color
 
 
-class GaussianSplatAppearance(CellierEventedModel):
+class MultiscaleGaussianSplatAppearance(CellierEventedModel):
     """How every channel of a Gaussian splat visual is drawn.
 
     Splats are light added to the picture, so there is no ``depth_write``,
@@ -246,7 +246,7 @@ class GaussianSplatHighlight(CellierModel):
         return self
 
 
-class GaussianSplatRenderConfig(CellierModel):
+class MultiscaleGaussianSplatRenderConfig(CellierModel):
     """GPU budget and loading of a Gaussian splat visual.
 
     Frozen.  Replacing it applies ``loading`` and ``max_rows`` at once; the
@@ -281,33 +281,36 @@ class GaussianSplatRenderConfig(CellierModel):
     )
 
 
-class GaussianSplatVisual(BaseVisual):
+class MultiscaleGaussianSplatVisual(BaseVisual):
     """Localizations drawn as Gaussians of light.
 
-    Reads from a ``GaussianSplatMemoryStore`` or ``GaussianSplatParquetStore``.
+    Reads from a ``MultiscaleGaussianSplatMemoryStore`` or a
+    ``GaussianSplatParquetStore``.
 
     Splats write no pick ids and no depth: ``outline`` must stay off, and
     ``ambient_occlusion`` has no effect.
 
     Parameters
     ----------
-    appearance : GaussianSplatAppearance
+    appearance : MultiscaleGaussianSplatAppearance
         Shared by the channels.
     channels : dict[int, GaussianSplatChannelAppearance]
         How each channel is drawn, by its number in the store.  Required.  A
         channel that is not here is not drawn or loaded.
     highlight : GaussianSplatHighlight or None
         Localizations set apart.  ``None`` (default) is none.
-    render_config : GaussianSplatRenderConfig
+    render_config : MultiscaleGaussianSplatRenderConfig
         GPU budget and loading.
     """
 
-    visual_type: Literal["gaussian_splat"] = "gaussian_splat"
-    appearance: GaussianSplatAppearance = Field(default_factory=GaussianSplatAppearance)
+    visual_type: Literal["multiscale_gaussian_splat"] = "multiscale_gaussian_splat"
+    appearance: MultiscaleGaussianSplatAppearance = Field(
+        default_factory=MultiscaleGaussianSplatAppearance
+    )
     channels: dict[int, GaussianSplatChannelAppearance] = Field(min_length=1)
     highlight: GaussianSplatHighlight | None = None
-    render_config: GaussianSplatRenderConfig = Field(
-        default_factory=GaussianSplatRenderConfig
+    render_config: MultiscaleGaussianSplatRenderConfig = Field(
+        default_factory=MultiscaleGaussianSplatRenderConfig
     )
     requires_camera_reslice: bool = Field(default=True, frozen=True)
 

@@ -39,9 +39,9 @@ from cellier.data.gaussian_splat._grid import (
     morton,
     run_starts,
 )
-from cellier.data.gaussian_splat._memory_store import (
+from cellier.data.gaussian_splat._multiscale_memory_store import (
     GaussianSplatLevel,
-    GaussianSplatMemoryStore,
+    MultiscaleGaussianSplatMemoryStore,
 )
 from cellier.data.gaussian_splat._parquet_store import (
     METADATA_KEY,
@@ -77,7 +77,7 @@ def build_levels(
     bucket_rows: int = 4_000_000,
     overwrite: bool = False,
     name: str | None = None,
-) -> GaussianSplatMemoryStore | GaussianSplatParquetStore:
+) -> MultiscaleGaussianSplatMemoryStore | GaussianSplatParquetStore:
     """Build the levels of a localization table.
 
     Every source column must have exactly one role; see
@@ -118,7 +118,7 @@ def build_levels(
 
     Returns
     -------
-    GaussianSplatMemoryStore or GaussianSplatParquetStore
+    MultiscaleGaussianSplatMemoryStore or GaussianSplatParquetStore
 
     Raises
     ------
@@ -149,7 +149,7 @@ def build_levels(
         build.count()
         build.partition(2**62, None)
         build.merge(sinks)
-        return GaussianSplatMemoryStore(
+        return MultiscaleGaussianSplatMemoryStore(
             declaration=declared,
             levels=[GaussianSplatLevel(columns=s.columns()) for s in sinks],
             **extra,

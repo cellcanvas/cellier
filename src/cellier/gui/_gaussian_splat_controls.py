@@ -179,9 +179,9 @@ class GaussianSplatControlsModel:
 
     Parameters
     ----------
-    visual : GaussianSplatVisual
+    visual : MultiscaleGaussianSplatVisual
         The visual, or the first of a group.
-    store : BaseGaussianSplatStore
+    store : BaseMultiscaleGaussianSplatStore
         What it reads.
     fields : Sequence[str]
         The names of `GAUSSIAN_SPLAT_FIELDS` to show.  Their order does not

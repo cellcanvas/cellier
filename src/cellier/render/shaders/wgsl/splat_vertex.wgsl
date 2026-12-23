@@ -115,7 +115,9 @@ fn outside_frustum(m: mat4x4f, clip: vec4f, radius: f32) -> bool {
 }
 
 fn footprint(vertex: u32, in: Instance) -> Footprint {
-    if (in.channel >= MAX_CHANNELS) {
+    // A splat with no weight adds no light: drop it before it covers a pixel.
+    // A source that switches splats off by weight then costs no fill.
+    if (in.channel >= MAX_CHANNELS || !(in.weight > 0.0)) {
         return culled();
     }
     var slot = u.slot_of[in.channel / 4u][in.channel % 4u];

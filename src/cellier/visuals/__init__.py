@@ -9,13 +9,17 @@ from cellier.visuals._canvas_overlay import (
 )
 from cellier.visuals._clipping import ClippingPlane
 from cellier.visuals._gaussian_splat import (
-    GaussianSplatAppearance,
     GaussianSplatBox,
     GaussianSplatChannelAppearance,
     GaussianSplatHighlight,
-    GaussianSplatRenderConfig,
     GaussianSplatSphere,
+    MultiscaleGaussianSplatAppearance,
+    MultiscaleGaussianSplatRenderConfig,
+    MultiscaleGaussianSplatVisual,
+)
+from cellier.visuals._gaussian_splat_memory import (
     GaussianSplatVisual,
+    InMemoryGaussianSplatAppearance,
 )
 from cellier.visuals._graph_memory import (
     GraphAppearance,
@@ -92,17 +96,16 @@ __all__ = [
     "CenteredAxes2DAppearance",
     "ClippingPlane",
     "DrawStatusOverlay",
-    "GaussianSplatAppearance",
     "GaussianSplatBox",
     "GaussianSplatChannelAppearance",
     "GaussianSplatHighlight",
-    "GaussianSplatRenderConfig",
     "GaussianSplatSphere",
     "GaussianSplatVisual",
     "GeometryLodConfig",
     "GraphAppearance",
     "GraphVisual",
     "ImageVisual",
+    "InMemoryGaussianSplatAppearance",
     "InMemoryImageAppearance",
     "InMemoryImageChannelAppearance",
     "InMemoryImageRenderConfig",
@@ -121,6 +124,9 @@ __all__ = [
     "MeshPhongAppearance",
     "MeshSectionConfig",
     "MeshVisual",
+    "MultiscaleGaussianSplatAppearance",
+    "MultiscaleGaussianSplatRenderConfig",
+    "MultiscaleGaussianSplatVisual",
     "MultiscaleImageAppearance",
     "MultiscaleImageChannelAppearance",
     "MultiscaleImageRenderConfig",

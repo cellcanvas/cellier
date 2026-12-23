@@ -45,12 +45,12 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from uuid import UUID
 
-    from cellier.data.gaussian_splat._base_store import BaseGaussianSplatStore
+    from cellier.data.gaussian_splat._base_store import BaseMultiscaleGaussianSplatStore
     from cellier.render._requests import ReslicingRequest
     from cellier.render._spaces import RenderSpaces
     from cellier.render.scene_config import VisualRenderConfig
     from cellier.transform import BaseTransform
-    from cellier.visuals._gaussian_splat import GaussianSplatVisual
+    from cellier.visuals._gaussian_splat import MultiscaleGaussianSplatVisual
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,8 +58,8 @@ _LOGGER = logging.getLogger(__name__)
 _UNBOUNDED = 1.0e3
 
 
-class GFXGaussianSplatVisual(ClippingPlanesMixin):
-    """Draws one `GaussianSplatVisual`.
+class GFXMultiscaleGaussianSplatVisual(ClippingPlanesMixin):
+    """Draws one `MultiscaleGaussianSplatVisual`.
 
     One node serves 2D and 3D views.  Rows stay in the data frame on the GPU:
     the downsampled axes in declared order, about the grid's centre.  A view
@@ -68,9 +68,9 @@ class GFXGaussianSplatVisual(ClippingPlanesMixin):
 
     Parameters
     ----------
-    visual_model : GaussianSplatVisual
+    visual_model : MultiscaleGaussianSplatVisual
         The model.
-    store : BaseGaussianSplatStore
+    store : BaseMultiscaleGaussianSplatStore
         Its store.
     render_modes : set[str]
         ``{"2d"}``, ``{"3d"}`` or both.
@@ -89,8 +89,8 @@ class GFXGaussianSplatVisual(ClippingPlanesMixin):
 
     def __init__(
         self,
-        visual_model: GaussianSplatVisual,
-        store: BaseGaussianSplatStore,
+        visual_model: MultiscaleGaussianSplatVisual,
+        store: BaseMultiscaleGaussianSplatStore,
         render_modes: set[str],
         transform: BaseTransform,
     ) -> None:
@@ -720,7 +720,7 @@ class GFXGaussianSplatVisual(ClippingPlanesMixin):
 
 
 def check_against_store(
-    visual: GaussianSplatVisual, store: BaseGaussianSplatStore
+    visual: MultiscaleGaussianSplatVisual, store: BaseMultiscaleGaussianSplatStore
 ) -> None:
     """Refuse a visual that names what its store does not have.
 
@@ -777,7 +777,7 @@ def check_clip_count(planes: Any) -> None:
 
 
 def check_coarsest_fits(
-    visual: GaussianSplatVisual, index: GaussianSplatIndex, budget_pages: int
+    visual: MultiscaleGaussianSplatVisual, index: GaussianSplatIndex, budget_pages: int
 ) -> None:
     """Refuse a store whose coarsest level does not fit as a backstop.
 

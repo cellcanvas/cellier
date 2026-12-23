@@ -56,7 +56,7 @@ VisualKind = Literal[
     "points",
     "lines",
     "graph",
-    "gaussian_splat",
+    "multiscale_gaussian_splat",
 ]
 """The kinds of visual, one per ``add_*`` method of the viewers."""
 
@@ -516,7 +516,9 @@ FIELD_KINDS: dict[str, dict[str, str]] = {
         "edge_thickness": "edge_thickness",
         "edge_thickness_space": "edge_thickness_space",
     },
-    "gaussian_splat": dict.fromkeys(GAUSSIAN_SPLAT_FIELDS, "gaussian_splat"),
+    "multiscale_gaussian_splat": dict.fromkeys(
+        GAUSSIAN_SPLAT_FIELDS, "multiscale_gaussian_splat"
+    ),
 }
 """Per visual kind: field name to the kind of control that drives it.
 
@@ -592,7 +594,7 @@ ALLOWED_CONTROLS: dict[str, tuple[type[Control], ...]] = {
     "lines": (FieldControls, *_COMMON_CONTROLS),
     "graph": (FieldControls, TrailControl, *_COMMON_CONTROLS),
     # No outline or ambient occlusion: splats write no ids for either to read.
-    "gaussian_splat": (
+    "multiscale_gaussian_splat": (
         GaussianSplatControl,
         LevelOfDetailControl,
         LoadingIndicator,
@@ -616,7 +618,7 @@ _ADD_METHODS: dict[str, str] = {
     "points": "add_points",
     "lines": "add_lines",
     "graph": "add_graph",
-    "gaussian_splat": "add_gaussian_splat",
+    "multiscale_gaussian_splat": "add_gaussian_splat_multiscale",
 }
 
 _ACCEPTED_FORMS = (

@@ -46,6 +46,11 @@ slice-result types used to fetch data for the current view.
 
 ## Gaussian splats
 
+`GaussianSplatMemoryStore` holds one set of splats in memory, replaced as a
+whole on each write.
+
+::: cellier.data.GaussianSplatMemoryStore
+
 A table of single-molecule localizations, with merged levels of detail.
 `build_levels` makes a store from a table; see
 [Draw single-molecule localizations](../How_To/localizations.md).
@@ -57,7 +62,7 @@ A table of single-molecule localizations, with merged levels of detail.
 ::: cellier.data.SlicedAxis
 ::: cellier.data.ChannelColumn
 ::: cellier.data.GaussianSplatDeclaration
-::: cellier.data.GaussianSplatMemoryStore
+::: cellier.data.MultiscaleGaussianSplatMemoryStore
 ::: cellier.data.GaussianSplatParquetStore
 
 ## Graphs

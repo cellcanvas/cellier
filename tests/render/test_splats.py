@@ -333,6 +333,15 @@ def test_only_the_runs_are_drawn():
     assert frame.accumulation().sum() == pytest.approx(3.0, rel=0.01)
 
 
+def test_a_splat_without_weight_is_culled():
+    weights = np.array([1.0, 0.0, -1.0, np.nan, 1.0], np.float32)
+    node = SplatNode([SplatChannel(GREEN, (0, 1))])
+    node.set_instances(_instances(np.zeros((5, 3)), sigma=3.0, weight=weights))
+    frame = _Frame(node)
+    frame.draw()
+    assert frame.accumulation().sum() == pytest.approx(2.0, rel=0.01)
+
+
 # ---------------------------------------------------------------------------
 # Place in the draw order
 # ---------------------------------------------------------------------------

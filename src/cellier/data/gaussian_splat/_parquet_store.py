@@ -17,7 +17,7 @@ from pydantic import Field, PrivateAttr
 from cellier.data._dataset_info import DatasetInfo, RowSection
 from cellier.data.gaussian_splat._base_store import (
     DEFAULT_CACHE_BYTES,
-    BaseGaussianSplatStore,
+    BaseMultiscaleGaussianSplatStore,
     check_brick_table,
 )
 from cellier.data.gaussian_splat._declaration import GaussianSplatDeclaration
@@ -141,7 +141,7 @@ class _LevelFile:
         )
 
 
-class GaussianSplatParquetStore(BaseGaussianSplatStore):
+class GaussianSplatParquetStore(BaseMultiscaleGaussianSplatStore):
     """Localizations and their coarser levels, one Parquet file per level.
 
     Made by `build_levels`, and opened again by its path alone::

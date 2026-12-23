@@ -16,9 +16,9 @@ import pytest
 
 from cellier.data import (
     DataStoreType,
-    GaussianSplatMemoryStore,
     GaussianSplatPageRequest,
     GaussianSplatParquetStore,
+    MultiscaleGaussianSplatMemoryStore,
     build_levels,
     estimate_levels,
 )
@@ -765,7 +765,7 @@ def test_an_empty_memory_store_is_refused():
     store = build_levels(table(50), None, **declaration())
     columns = {k: v[:0] for k, v in store.levels[0].columns.items()}
     with pytest.raises(ValueError, match="at least one localization"):
-        GaussianSplatMemoryStore(
+        MultiscaleGaussianSplatMemoryStore(
             declaration=store.declaration, levels=[{"columns": columns}]
         )
 

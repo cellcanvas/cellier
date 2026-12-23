@@ -67,7 +67,7 @@ class ControlSpec:
     Parameters
     ----------
     kind : str
-        Which control to build: ``image``, ``gaussian_splat``,
+        Which control to build: ``image``, ``multiscale_gaussian_splat``,
         ``level_of_detail``, ``aabb``,
         ``loading``, ``loading_config``, ``mesh_section``,
         ``clipping_planes``, ``render_planes``, ``lod_config``,
@@ -110,7 +110,7 @@ class AppearanceSpecs(NamedTuple):
 
 _CONTROL_TITLES = {
     "image": "Image",
-    "gaussian_splat": GAUSSIAN_SPLAT_TITLE,
+    "multiscale_gaussian_splat": GAUSSIAN_SPLAT_TITLE,
     "level_of_detail": LEVEL_OF_DETAIL_TITLE,
     "aabb": "Bounding box",
     "trail": "Trail",
@@ -176,7 +176,7 @@ _IMAGE_FIELD_ORDER = tuple(
 _FIELD_CONTROL_KINDS = {
     field: kind
     for visual_kind, fields in FIELD_KINDS.items()
-    if visual_kind not in (*_IMAGE_KINDS, "gaussian_splat")
+    if visual_kind not in (*_IMAGE_KINDS, "multiscale_gaussian_splat")
     for field, kind in fields.items()
 }
 """Field name to control kind, for the single-field controls.
@@ -373,8 +373,8 @@ def _gaussian_splat_specs(
         return []
     return [
         ControlSpec(
-            "gaussian_splat",
-            _CONTROL_TITLES["gaussian_splat"],
+            "multiscale_gaussian_splat",
+            _CONTROL_TITLES["multiscale_gaussian_splat"],
             {
                 "model": GaussianSplatControlsModel(
                     visual,

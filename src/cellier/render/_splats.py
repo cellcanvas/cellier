@@ -373,6 +373,43 @@ class SplatNode(gfx.WorldObject):
             position = instances["position"]
             self.bounds = np.stack([position.min(axis=0), position.max(axis=0)])
 
+    def write_instances(self, instances: np.ndarray, growth: float = 1.5) -> None:
+        """Replace the instances, reusing the GPU buffer when they fit.
+
+        For instances that change every frame: the buffer is written in
+        place with ``queue.write_buffer``, and replaced only when it is too
+        small, by one *growth* times as large so that a slowly growing count
+        does not replace it every frame.  ``bounds`` is left alone: a caller
+        that rewrites every frame states its bounds once.
+
+        Parameters
+        ----------
+        instances : np.ndarray
+            One-dimensional, of `INSTANCE_DTYPE`.
+        growth : float
+            How much larger a replacement buffer is than what it must hold.
+        """
+        if instances.dtype != INSTANCE_DTYPE or instances.ndim != 1:
+            raise TypeError(
+                "instances must be a one-dimensional array of INSTANCE_DTYPE; "
+                f"got dtype {instances.dtype} with shape {instances.shape}"
+            )
+        n = len(instances)
+        if n == 0:
+            self.runs = ()
+            return
+        device = get_shared().device
+        if self._instances is None or self._instances.size < instances.nbytes:
+            if self._instances is not None:
+                self._instances.destroy()
+            capacity = max(1, math.ceil(n * max(growth, 1.0)))
+            self._instances = device.create_buffer(
+                size=capacity * INSTANCE_DTYPE.itemsize,
+                usage=wgpu.BufferUsage.VERTEX | wgpu.BufferUsage.COPY_DST,
+            )
+        device.queue.write_buffer(self._instances, 0, np.ascontiguousarray(instances))
+        self.runs = ((0, n),)
+
     def get_bounding_box(self) -> np.ndarray | None:
         """The bounds of the instances in the node's frame."""
         return self.bounds

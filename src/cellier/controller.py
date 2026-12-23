@@ -51,6 +51,7 @@ from cellier.data._level_contract import validate_store_levels
 from cellier.data.gaussian_splat import (
     GaussianSplatMemoryStore,
     GaussianSplatParquetStore,
+    MultiscaleGaussianSplatMemoryStore,
 )
 from cellier.data.gaussian_splat._scale import linear_part
 from cellier.events import (
@@ -181,11 +182,12 @@ from cellier.render.visuals._canvas_overlay import (
     GFXDrawStatusOverlay,
 )
 from cellier.render.visuals._gaussian_splat import (
-    GFXGaussianSplatVisual,
+    GFXMultiscaleGaussianSplatVisual,
     check_channel_numbers,
     check_clip_count,
     check_highlight,
 )
+from cellier.render.visuals._gaussian_splat_memory import GFXGaussianSplatMemoryVisual
 from cellier.render.visuals._graph_memory import GFXGraphMemoryVisual
 from cellier.render.visuals._image import GFXMultiscaleImageVisual
 from cellier.render.visuals._image_memory import GFXImageMemoryVisual
@@ -262,12 +264,17 @@ from cellier.visuals._canvas_overlay import (
 )
 from cellier.visuals._clipping import ClippingPlane, validate_clipping_planes
 from cellier.visuals._gaussian_splat import (
-    GaussianSplatAppearance,
     GaussianSplatChannelAppearance,
     GaussianSplatHighlight,
-    GaussianSplatRenderConfig,
-    GaussianSplatVisual,
+    MultiscaleGaussianSplatAppearance,
+    MultiscaleGaussianSplatRenderConfig,
+    MultiscaleGaussianSplatVisual,
     check_visible_channels,
+)
+from cellier.visuals._gaussian_splat_memory import (
+    GaussianSplatVisual,
+    InMemoryGaussianSplatAppearance,
+    check_gaussian_splat_memory_channels,
 )
 from cellier.visuals._graph_memory import (
     GraphAppearance,
@@ -416,7 +423,7 @@ _SKIP_WHEN_HIDDEN = (
     PointsVisual,
     LinesVisual,
     GraphVisual,
-    GaussianSplatVisual,
+    MultiscaleGaussianSplatVisual,
 )
 
 
@@ -455,7 +462,8 @@ _DRAWABLE: dict[str, frozenset[SliceAlignment]] = {
     "points": _EVERY_ALIGNMENT,
     "lines": _EVERY_ALIGNMENT,
     "graph": _EVERY_ALIGNMENT,
-    "gaussian_splat": _EVERY_ALIGNMENT,
+    "multiscale_gaussian_splat": _EVERY_ALIGNMENT,
+    "gaussian_splat_memory": _EVERY_ALIGNMENT,
 }
 
 #: The families whose tilted 2D views the brick route draws: images and
@@ -477,7 +485,8 @@ _FAMILY_NOUN = {
     "points": "point set",
     "lines": "line set",
     "graph": "graph",
-    "gaussian_splat": "Gaussian splats",
+    "multiscale_gaussian_splat": "multiscale Gaussian splats",
+    "gaussian_splat_memory": "in-memory Gaussian splats",
 }
 
 _RASTER_FAMILIES = frozenset(
@@ -515,8 +524,10 @@ def _visual_family(visual: BaseVisual) -> str:
         return "lines"
     if isinstance(visual, GraphVisual):
         return "graph"
+    if isinstance(visual, MultiscaleGaussianSplatVisual):
+        return "multiscale_gaussian_splat"
     if isinstance(visual, GaussianSplatVisual):
-        return "gaussian_splat"
+        return "gaussian_splat_memory"
     raise TypeError(f"No draw-status family for {type(visual).__name__}.")
 
 
@@ -807,7 +818,8 @@ def _visual_render_config(visual: BaseVisual) -> VisualRenderConfig:
         isinstance(visual, _SKIP_WHEN_HIDDEN) and _draws_nothing(visual)
     )
     if isinstance(
-        visual, (MultiscaleImageVisual, MultiscaleLabelVisual, GaussianSplatVisual)
+        visual,
+        (MultiscaleImageVisual, MultiscaleLabelVisual, MultiscaleGaussianSplatVisual),
     ):
         return VisualRenderConfig(
             settled_lod_bias=visual.appearance.settled_lod_bias,
@@ -2072,6 +2084,15 @@ class CellierController:
                 source_id=self._id, data_store_id=store_id, regions=change.regions
             )
         self._outgoing_events.emit(event)
+        if change.kind == "contents":
+            # An in-memory Gaussian splat visual uploaded the frame as the event
+            # went by; nothing replans, so ask for the frame to be drawn here.
+            for scene_id in dict.fromkeys(
+                scene_id
+                for scene_id, visual in self._store_readers(store_id)
+                if isinstance(visual, GaussianSplatVisual)
+            ):
+                self._request_draw_for_scene(scene_id)
         # Bricks already on the GPU were read before the change: drop the
         # ones it touches (all of them without regions) so the reslice below
         # fetches them again rather than finding them resident.
@@ -2358,8 +2379,10 @@ class CellierController:
             return self._add_mesh_visual(scene_id, visual_model)
         elif isinstance(visual_model, GraphVisual):
             return self._add_graph_visual(scene_id, visual_model)
-        elif isinstance(visual_model, GaussianSplatVisual):
+        elif isinstance(visual_model, MultiscaleGaussianSplatVisual):
             return self._add_gaussian_splat_visual(scene_id, visual_model)
+        elif isinstance(visual_model, GaussianSplatVisual):
+            return self._add_gaussian_splat_memory_visual(scene_id, visual_model)
         else:
             raise TypeError(
                 f"Unrecognized visual type {type(visual_model)!r}. "
@@ -2848,25 +2871,25 @@ class CellierController:
         return self.add_visual(scene_id, visual_model, data_store=data)
 
     @_atomic_add
-    def add_gaussian_splat(
+    def add_gaussian_splat_multiscale(
         self,
-        data: GaussianSplatMemoryStore | GaussianSplatParquetStore,
+        data: MultiscaleGaussianSplatMemoryStore | GaussianSplatParquetStore,
         scene_id: UUID,
         channels: dict[int, GaussianSplatChannelAppearance],
-        appearance: GaussianSplatAppearance | None = None,
-        name: str = "gaussian_splat",
+        appearance: MultiscaleGaussianSplatAppearance | None = None,
+        name: str = "multiscale_gaussian_splat",
         *,
         highlight: GaussianSplatHighlight | None = None,
         transform: BaseTransform | None = None,
         pick_write: bool = True,
         clipping_planes: Sequence[ClippingPlane] = (),
-        render_config: GaussianSplatRenderConfig | None = None,
-    ) -> GaussianSplatVisual:
+        render_config: MultiscaleGaussianSplatRenderConfig | None = None,
+    ) -> MultiscaleGaussianSplatVisual:
         """Add a visual that draws localizations as Gaussians of light.
 
         Parameters
         ----------
-        data : GaussianSplatMemoryStore or GaussianSplatParquetStore
+        data : MultiscaleGaussianSplatMemoryStore or GaussianSplatParquetStore
             The backing data store.
         scene_id : UUID
             ID of the target scene.
@@ -2875,8 +2898,8 @@ class CellierController:
             left out is not drawn or loaded.  Each needs ``contrast_limits``
             (`estimate_contrast_limits` gives a place to start) and a
             ``color``.
-        appearance : GaussianSplatAppearance or None
-            Shared by the channels.  Defaults to GaussianSplatAppearance().
+        appearance : MultiscaleGaussianSplatAppearance or None
+            Shared by the channels.  Defaults to MultiscaleGaussianSplatAppearance().
         name : str
             Human-readable label for the visual.
         highlight : GaussianSplatHighlight or None
@@ -2890,12 +2913,12 @@ class CellierController:
         clipping_planes : Sequence[ClippingPlane]
             Clipping planes, in the store's data coordinates.  A row counts
             with its share on the kept side.  Default none.
-        render_config : GaussianSplatRenderConfig or None
-            GPU budget and loading.  Defaults to GaussianSplatRenderConfig().
+        render_config : MultiscaleGaussianSplatRenderConfig or None
+            GPU budget and loading.  Defaults to MultiscaleGaussianSplatRenderConfig().
 
         Returns
         -------
-        GaussianSplatVisual
+        MultiscaleGaussianSplatVisual
 
         Raises
         ------
@@ -2904,17 +2927,67 @@ class CellierController:
             ``max_channels``, or the GPU budget cannot hold the coarsest level.
         """
         resolved_transform = self._prepare_transform(scene_id, data, transform)
-        visual_model = GaussianSplatVisual(
+        visual_model = MultiscaleGaussianSplatVisual(
             clipping_planes=clipping_planes,
             name=name,
             data_store_id=str(data.id),
-            appearance=appearance or GaussianSplatAppearance(),
+            appearance=appearance or MultiscaleGaussianSplatAppearance(),
             channels=channels,
             highlight=highlight,
             transform=resolved_transform,
-            render_config=render_config or GaussianSplatRenderConfig(),
+            render_config=render_config or MultiscaleGaussianSplatRenderConfig(),
         )
         _apply_render_settings(visual_model, pick_write=pick_write)
+        return self.add_visual(scene_id, visual_model, data_store=data)
+
+    @_atomic_add
+    def add_gaussian_splat(
+        self,
+        data: GaussianSplatMemoryStore,
+        scene_id: UUID,
+        channels: dict[int, GaussianSplatChannelAppearance],
+        appearance: InMemoryGaussianSplatAppearance | None = None,
+        name: str = "gaussian_splat_memory",
+        *,
+        transform: BaseTransform | None = None,
+    ) -> GaussianSplatVisual:
+        """Add a visual that draws splats rewritten as often as every frame.
+
+        Each ``data.write`` or ``data.write_instances`` goes straight into
+        the visual's GPU buffer and asks for a draw.  Canvases draw at most
+        ``render_config.max_fps`` frames a second; raise it with
+        `set_max_fps` for a source faster than 30 Hz.
+
+        Parameters
+        ----------
+        data : GaussianSplatMemoryStore
+            The backing data store.
+        scene_id : UUID
+            ID of the target scene.
+        channels : dict[int, GaussianSplatChannelAppearance]
+            How each channel is drawn, by the number splats carry (0 to 63).
+            Splats of a channel left out are not drawn.  Contrast limits are
+            in summed weight per square data unit.
+        appearance : InMemoryGaussianSplatAppearance or None
+            Shared by the channels.  Defaults to InMemoryGaussianSplatAppearance().
+        name : str
+            Human-readable label for the visual.
+        transform : BaseTransform or None
+            Data-to-world transform.  Defaults to identity.  It must be
+            affine on the displayed axes.
+
+        Returns
+        -------
+        GaussianSplatVisual
+        """
+        resolved_transform = self._prepare_transform(scene_id, data, transform)
+        visual_model = GaussianSplatVisual(
+            name=name,
+            data_store_id=str(data.id),
+            appearance=appearance or InMemoryGaussianSplatAppearance(),
+            channels=channels,
+            transform=resolved_transform,
+        )
         return self.add_visual(scene_id, visual_model, data_store=data)
 
     @_atomic_add
@@ -3641,8 +3714,10 @@ class CellierController:
             self._wire_image(visual_model)
         if isinstance(visual_model, GraphVisual):
             self._wire_trail(visual_model)
-        if isinstance(visual_model, GaussianSplatVisual):
+        if isinstance(visual_model, MultiscaleGaussianSplatVisual):
             self._wire_gaussian_splat(visual_model)
+        if isinstance(visual_model, GaussianSplatVisual):
+            self._wire_gaussian_splat_memory(visual_model)
         self._wire_aabb(visual_model)
         if isinstance(visual_model, BaseMeshVisual):
             self._wire_section(visual_model)
@@ -3957,15 +4032,16 @@ class CellierController:
     def _add_gaussian_splat_visual(
         self,
         scene_id: UUID,
-        visual_model: GaussianSplatVisual,
-    ) -> GaussianSplatVisual:
-        """Wire and register a pre-built GaussianSplatVisual."""
+        visual_model: MultiscaleGaussianSplatVisual,
+    ) -> MultiscaleGaussianSplatVisual:
+        """Wire and register a pre-built MultiscaleGaussianSplatVisual."""
         data_store = self._model.data.stores[UUID(visual_model.data_store_id)]
         if not isinstance(
-            data_store, (GaussianSplatMemoryStore, GaussianSplatParquetStore)
+            data_store, (MultiscaleGaussianSplatMemoryStore, GaussianSplatParquetStore)
         ):
             raise TypeError(
-                "A GaussianSplatVisual needs a GaussianSplatMemoryStore or a "
+                "A MultiscaleGaussianSplatVisual needs a "
+                "MultiscaleGaussianSplatMemoryStore or a "
                 f"GaussianSplatParquetStore, got {type(data_store).__name__}."
             )
         scene = self._model.scenes[scene_id]
@@ -3979,7 +4055,7 @@ class CellierController:
             blender = self.get_canvas_view(canvas_id)._renderer._blender
             if blender.size and (refusal := canvas_refusal(blender.size, n_slots)):
                 raise ValueError(refusal)
-        gfx_visual = GFXGaussianSplatVisual(
+        gfx_visual = GFXMultiscaleGaussianSplatVisual(
             visual_model=visual_model,
             store=data_store,
             render_modes=render_modes,
@@ -3990,7 +4066,103 @@ class CellierController:
         )
         return visual_model
 
-    def _wire_gaussian_splat(self, visual: GaussianSplatVisual) -> None:
+    def _add_gaussian_splat_memory_visual(
+        self,
+        scene_id: UUID,
+        visual_model: GaussianSplatVisual,
+    ) -> GaussianSplatVisual:
+        """Wire and register a pre-built GaussianSplatVisual."""
+        data_store = self._model.data.stores[UUID(visual_model.data_store_id)]
+        if not isinstance(data_store, GaussianSplatMemoryStore):
+            raise TypeError(
+                "A GaussianSplatVisual needs a GaussianSplatMemoryStore, got "
+                f"{type(data_store).__name__}."
+            )
+        scene = self._model.scenes[scene_id]
+        displayed_axes = scene.dims.selection.displayed_axes
+        render_modes = self._scene_render_modes.get(
+            scene_id, {"3d"} if len(displayed_axes) == 3 else {"2d"}
+        )
+        n_slots = sum(c.visible for c in visual_model.channels.values())
+        for canvas_id in self.get_canvas_ids(scene_id):
+            blender = self.get_canvas_view(canvas_id)._renderer._blender
+            if blender.size and (refusal := canvas_refusal(blender.size, n_slots)):
+                raise ValueError(refusal)
+        gfx_visual = GFXGaussianSplatMemoryVisual(
+            visual_model=visual_model,
+            store=data_store,
+            render_modes=render_modes,
+            transform=visual_model.transform,
+        )
+        self._register_visual(
+            scene_id, visual_model, gfx_visual, data_store, displayed_axes
+        )
+        return visual_model
+
+    def _wire_gaussian_splat_memory(self, visual: GaussianSplatVisual) -> None:
+        """Bridge an in-memory Gaussian splat visual's channels.
+
+        Each channel's fields become ``ChannelAppearanceChangedEvent``; a
+        replaced ``channels`` dict is checked, rewired and announced as
+        ``GaussianSplatChannelsChangedEvent``.  A dict the check refuses is
+        put back, and the error raised.
+        """
+        visual_id = visual.id
+        handlers = self._visual_psygnal_handlers.setdefault(visual_id, [])
+        good = {"channels": visual.channels}
+
+        def _wire_channels(channels: dict) -> None:
+            for signal, handler in self._channel_psygnal_handlers.pop(visual_id, []):
+                signal.disconnect(handler)
+            wired = []
+            for number, channel in channels.items():
+                handler = _channel_handler(number)
+                channel.events.connect(handler)
+                wired.append((channel.events, handler))
+            self._channel_psygnal_handlers[visual_id] = wired
+
+        def _channel_handler(number: int) -> Callable:
+            def _on_field(info: EmissionInfo) -> None:
+                self._outgoing_events.emit(
+                    ChannelAppearanceChangedEvent(
+                        source_id=_source_id_override.get() or self._id,
+                        visual_id=visual_id,
+                        channel_index=number,
+                        field_name=info.signal.name,
+                        new_value=info.args[0],
+                    )
+                )
+                self._request_draw_for_visual(visual_id)
+
+            return _on_field
+
+        def _on_channels(channels: dict) -> None:
+            try:
+                if not channels:
+                    raise ValueError(
+                        "an in-memory Gaussian splat visual needs a channel."
+                    )
+                check_gaussian_splat_memory_channels(channels)
+            except ValueError:
+                with visual.events.channels.blocked():
+                    visual.channels = good["channels"]
+                raise
+            good["channels"] = channels
+            _wire_channels(channels)
+            self._outgoing_events.emit(
+                GaussianSplatChannelsChangedEvent(
+                    source_id=_source_id_override.get() or self._id,
+                    visual_id=visual_id,
+                    channels=channels,
+                )
+            )
+            self._request_draw_for_visual(visual_id)
+
+        _wire_channels(visual.channels)
+        visual.events.channels.connect(_on_channels)
+        handlers.append((visual.events.channels, _on_channels))
+
+    def _wire_gaussian_splat(self, visual: MultiscaleGaussianSplatVisual) -> None:
         """Bridge a Gaussian splat visual's channels and highlight.
 
         Three connections: each channel's fields, a replaced ``channels``
@@ -6209,7 +6381,7 @@ class CellierController:
                     drawable=False,
                     reason=refusal,
                 )
-        if isinstance(visual, GaussianSplatVisual):
+        if isinstance(visual, MultiscaleGaussianSplatVisual):
             refusal = self._gaussian_splat_view_refusal(scene_id, visual)
             if refusal is not None:
                 return DrawStatus(
@@ -6261,7 +6433,7 @@ class CellierController:
         )
 
     def _gaussian_splat_view_refusal(
-        self, scene_id: UUID, visual: GaussianSplatVisual
+        self, scene_id: UUID, visual: MultiscaleGaussianSplatVisual
     ) -> str | None:
         """Why this view draws nothing of *visual*, or ``None``."""
         store = self._model.data.stores[UUID(visual.data_store_id)]
@@ -7118,7 +7290,7 @@ class CellierController:
                     f"channel axis must be fed by one data axis alone."
                 )
         used = [int(c) for c in np.flatnonzero(coupling.any(axis=0))]
-        if isinstance(visual, GaussianSplatVisual):
+        if isinstance(visual, MultiscaleGaussianSplatVisual):
             try:
                 linear_part(
                     transform, data_store.downsampled_axes, data_store.sliced_axes
@@ -7565,7 +7737,7 @@ class CellierController:
                 f"Two clipping planes of visual {visual.name!r} share an id.  "
                 "Each plane of a visual needs its own."
             )
-        if isinstance(visual, GaussianSplatVisual):
+        if isinstance(visual, MultiscaleGaussianSplatVisual):
             check_clip_count(planes)
         store = self._model.data.stores[UUID(str(visual.data_store_id))]
         system = store.data_coordinate_system
@@ -7963,14 +8135,14 @@ class CellierController:
                 MultiscaleLabelVisual,
                 ImageVisual,
                 LabelMemoryVisual,
-                GaussianSplatVisual,
+                MultiscaleGaussianSplatVisual,
             ),
         ):
             return
         visual_id = visual.id
         # What is read on every plan; the rest sizes GPU resources.
         live = ("loading",)
-        if isinstance(visual, GaussianSplatVisual):
+        if isinstance(visual, MultiscaleGaussianSplatVisual):
             live = ("loading", "max_rows")
         # The field signal carries only the new value.
         last = [visual.render_config]
@@ -8454,7 +8626,10 @@ class CellierController:
 
         def _on_outline(info: EmissionInfo) -> None:
             visual = self._model_visual_or_none(visual_id)
-            if isinstance(visual, GaussianSplatVisual) and visual.outline.slot:
+            if (
+                isinstance(visual, (MultiscaleGaussianSplatVisual, GaussianSplatVisual))
+                and visual.outline.slot
+            ):
                 # Put back without running this handler again.
                 with visual.outline.events.slot.blocked():
                     visual.outline.slot = 0
@@ -8668,7 +8843,12 @@ class CellierController:
         """
         visual = self._get_visual_model(visual_id)
         if not isinstance(
-            visual, (MultiscaleImageVisual, MultiscaleLabelVisual, GaussianSplatVisual)
+            visual,
+            (
+                MultiscaleImageVisual,
+                MultiscaleLabelVisual,
+                MultiscaleGaussianSplatVisual,
+            ),
         ):
             raise TypeError(
                 "Only multiscale image and labels visuals and localizations load "
@@ -10028,9 +10208,9 @@ class CellierController:
         limits.pop(None, None)
         return limits
 
-    def _gaussian_splat_visual(self, visual_id: UUID) -> GaussianSplatVisual:
+    def _gaussian_splat_visual(self, visual_id: UUID) -> MultiscaleGaussianSplatVisual:
         visual = self._get_visual_model(visual_id)
-        if not isinstance(visual, GaussianSplatVisual):
+        if not isinstance(visual, MultiscaleGaussianSplatVisual):
             raise TypeError(
                 f"expected a Gaussian splat visual; got a {type(visual).__name__}."
             )
@@ -10827,7 +11007,12 @@ class CellierController:
         visual plans nothing view-dependent.
         """
         if not isinstance(
-            visual, (MultiscaleImageVisual, MultiscaleLabelVisual, GaussianSplatVisual)
+            visual,
+            (
+                MultiscaleImageVisual,
+                MultiscaleLabelVisual,
+                MultiscaleGaussianSplatVisual,
+            ),
         ):
             return False
         scene_id = self._visual_to_scene.get(visual.id)
@@ -11729,6 +11914,24 @@ class CellierController:
         one step, and are what a GUI should drive.
         """
         return self._render_manager.config
+
+    def set_max_fps(self, max_fps: float) -> None:
+        """Draw every canvas at most *max_fps* frames a second.
+
+        Parameters
+        ----------
+        max_fps : float
+            Frames a second, above 0.  Stored as ``render_config.max_fps``,
+            so canvases made later use it too.
+
+        Raises
+        ------
+        ValueError
+            If *max_fps* is not above 0.
+        """
+        if not max_fps > 0:
+            raise ValueError(f"max_fps must be above 0; got {max_fps}.")
+        self._render_manager.set_max_fps(float(max_fps))
 
     @property
     def render_manager(self) -> RenderManager:
@@ -14470,7 +14673,9 @@ class CellierController:
         enabled; without that the visual falls back to a silhouette.
         """
         visual = self._get_visual_model(visual_id)
-        if slot and isinstance(visual, GaussianSplatVisual):
+        if slot and isinstance(
+            visual, (MultiscaleGaussianSplatVisual, GaussianSplatVisual)
+        ):
             raise ValueError(_GAUSSIAN_SPLAT_OUTLINE)
         # Write the model and let the bridge do the rest: the warnings, the
         # placement default, the push to the render layer and the event all

@@ -44,12 +44,12 @@ from cellier.gui._gaussian_splat_controls import (
     limits_bounds,
 )
 from cellier.visuals import (
-    GaussianSplatAppearance,
     GaussianSplatBox,
     GaussianSplatChannelAppearance,
     GaussianSplatHighlight,
     GaussianSplatSphere,
-    GaussianSplatVisual,
+    MultiscaleGaussianSplatAppearance,
+    MultiscaleGaussianSplatVisual,
 )
 from tests.data._gaussian_splat import declaration, table
 
@@ -105,7 +105,7 @@ def _control(gui, made, *, displayed=("y", "x"), fields=EVERY, **kwargs):
     options = kwargs.pop("options", {})
     viewer = Viewer(WORLD, displayed_axes=displayed, gui=gui)
     made.append(viewer)
-    visual = viewer.add_gaussian_splat(
+    visual = viewer.add_gaussian_splat_multiscale(
         _store(),
         _channels(),
         controls=[GaussianSplatControl(fields=fields, **options)],
@@ -179,19 +179,23 @@ def _choices(model, field):
 
 
 def test_the_choices_are_the_models():
-    assert DEPTH_PROJECTIONS == _choices(GaussianSplatAppearance, "depth_projection")
-    assert CAMERA_MOTIONS == _choices(GaussianSplatAppearance, "camera_motion")
+    assert DEPTH_PROJECTIONS == _choices(
+        MultiscaleGaussianSplatAppearance, "depth_projection"
+    )
+    assert CAMERA_MOTIONS == _choices(
+        MultiscaleGaussianSplatAppearance, "camera_motion"
+    )
     assert HIGHLIGHT_MODES == _choices(GaussianSplatHighlight, "mode")
     kinds = [_choices(m, "kind")[0] for m in (GaussianSplatSphere, GaussianSplatBox)]
     assert HIGHLIGHT_SHAPES == ("none", *kinds)
 
 
 def test_the_fields_are_the_models():
-    assert set(SHARED_FIELDS) <= set(GaussianSplatAppearance.model_fields)
+    assert set(SHARED_FIELDS) <= set(MultiscaleGaussianSplatAppearance.model_fields)
     names = {name.removeprefix("channel_") for name in CHANNEL_FIELDS}
     assert names == set(GaussianSplatChannelAppearance.model_fields)
     assert len(set(GAUSSIAN_SPLAT_FIELDS)) == len(GAUSSIAN_SPLAT_FIELDS)
-    assert "highlight" in GaussianSplatVisual.model_fields
+    assert "highlight" in MultiscaleGaussianSplatVisual.model_fields
 
 
 @pytest.mark.parametrize(
@@ -216,7 +220,7 @@ def test_the_bounds_hold_the_limits(limits, bounds):
 
 def _model(fields=EVERY, highlight=None, **kwargs):
     store = _store()
-    visual = GaussianSplatVisual(
+    visual = MultiscaleGaussianSplatVisual(
         name="v",
         data_store_id=str(store.id),
         channels=_channels(),
@@ -308,7 +312,7 @@ def test_a_2d_store_has_no_depth_row():
         axes=(space("y"), space("x")),
         channel=ChannelColumn("channel", names=("a", "b")),
     )
-    visual = GaussianSplatVisual(
+    visual = MultiscaleGaussianSplatVisual(
         name="v", data_store_id=str(store.id), channels=_channels()
     )
     model = GaussianSplatControlsModel(visual, store, fields=EVERY)
@@ -381,7 +385,7 @@ def test_an_extra_sigma_of_zeros_is_none(gui, made):
         gui,
         made,
         fields=["extra_sigma"],
-        appearance=GaussianSplatAppearance(extra_sigma=(1.0, 0.0, 0.0)),
+        appearance=MultiscaleGaussianSplatAppearance(extra_sigma=(1.0, 0.0, 0.0)),
     )
     _edit(gui, control, "extra_sigma", [0.0, 0.0, 0.0])
     assert visual.appearance.extra_sigma is None
@@ -454,17 +458,17 @@ def test_replaced_channels_replace_the_rows(gui, made):
 
 def test_a_refused_edit_is_undone_and_explained(gui, made):
     """Showing a second channel is one too many here."""
-    from cellier.visuals import GaussianSplatRenderConfig
+    from cellier.visuals import MultiscaleGaussianSplatRenderConfig
 
     channels = _channels()
     channels[1].visible = False
     viewer = Viewer(WORLD, displayed_axes=("y", "x"), gui=gui)
     made.append(viewer)
-    visual = viewer.add_gaussian_splat(
+    visual = viewer.add_gaussian_splat_multiscale(
         _store(),
         channels,
         controls=[GaussianSplatControl(fields=["channel_visible"])],
-        render_config=GaussianSplatRenderConfig(max_channels=1),
+        render_config=MultiscaleGaussianSplatRenderConfig(max_channels=1),
     )
     (control,) = _build(viewer)
     _edit(gui, control, "channel.1.visible", True)
@@ -506,7 +510,7 @@ def test_a_fit_from_the_button_changes_nothing_before_a_frame(gui, made):
 def test_every_control_of_the_kind_can_be_built(gui, made):
     viewer = Viewer(WORLD, displayed_axes=("z", "y", "x"), gui=gui)
     made.append(viewer)
-    viewer.add_gaussian_splat(
+    viewer.add_gaussian_splat_multiscale(
         _store(),
         _channels(),
         controls=[
@@ -526,7 +530,7 @@ def test_every_control_of_the_kind_can_be_built(gui, made):
 def test_the_level_of_detail_control_edits_the_visual(gui, made):
     viewer = Viewer(WORLD, displayed_axes=("z", "y", "x"), gui=gui)
     made.append(viewer)
-    visual = viewer.add_gaussian_splat(
+    visual = viewer.add_gaussian_splat_multiscale(
         _store(), _channels(), controls=[LevelOfDetailControl()]
     )
     (control,) = _build(viewer)
@@ -542,7 +546,7 @@ def test_the_level_of_detail_control_edits_the_visual(gui, made):
 def test_the_panels_of_an_ortho_viewer_are_edited_together(gui, made, qtbot):
     viewer = OrthoViewer(WORLD, spatial_axes=("z", "y", "x"), gui=gui)
     made.append(viewer)
-    visuals = viewer.add_gaussian_splat(
+    visuals = viewer.add_gaussian_splat_multiscale(
         _store(), _channels(), controls=[GaussianSplatControl(fields=EVERY)]
     )
     visuals = list(visuals.values())

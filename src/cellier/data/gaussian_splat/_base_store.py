@@ -85,7 +85,7 @@ class BrickReads:
         return columns
 
 
-class BaseGaussianSplatStore(BaseDataStore):
+class BaseMultiscaleGaussianSplatStore(BaseDataStore):
     """Localizations in nested levels, read a page of a brick at a time.
 
     A store does not change after it is built: new data is a new store.

@@ -36,7 +36,7 @@ store = build_levels(
 )
 
 viewer = Viewer(spatial_axes("z", "y", "x"), displayed_axes=("z", "y", "x"))
-viewer.add_gaussian_splat(
+viewer.add_gaussian_splat_multiscale(
     store,
     channels={
         0: GaussianSplatChannelAppearance(contrast_limits=(0, 0.06), color="magenta"),
@@ -134,7 +134,7 @@ meaning only at the point the camera looks at.
 
 ## 2D views
 
-`depth_projection` of `GaussianSplatAppearance` says what a 2D view of 3D data
+`depth_projection` of `MultiscaleGaussianSplatAppearance` says what a 2D view of 3D data
 adds up:
 
 - `"full"` (default): every depth. The slider of the hidden axis changes
@@ -208,7 +208,7 @@ viewer.on_pick(viewer.canvases[0], GaussianSplatPickEvent, print)
 
 ## Large data, and speed
 
-- `GaussianSplatRenderConfig.gpu_budget_bytes` (1 GiB) is the GPU memory of a
+- `MultiscaleGaussianSplatRenderConfig.gpu_budget_bytes` (1 GiB) is the GPU memory of a
   visual. It takes less when the data is smaller.
 - `max_rows` (3 million) is how many rows a view aims for. Over it, 2D views and
   orthographic 3D views are one level coarser everywhere; a perspective view is

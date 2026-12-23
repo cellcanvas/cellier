@@ -35,10 +35,10 @@ from cellier.convenience.gui._controls_config import (
 KINDS = list(ALLOWED_CONTROLS)
 IMAGE_KINDS = ["image", "multiscale_image", "masked_image"]
 FIELD_CONTROL_KINDS = [
-    kind for kind in KINDS if kind not in [*IMAGE_KINDS, "gaussian_splat"]
+    kind for kind in KINDS if kind not in [*IMAGE_KINDS, "multiscale_gaussian_splat"]
 ]
 #: A Gaussian splat visual draws no ids for an outline or an occlusion to read.
-ID_KINDS = [kind for kind in KINDS if kind != "gaussian_splat"]
+ID_KINDS = [kind for kind in KINDS if kind != "multiscale_gaussian_splat"]
 MULTISCALE_VOLUME_KINDS = ["multiscale_image", "multiscale_labels"]
 #: The kinds with levels of detail: the multiscale volumes, and the in-memory
 #: image and labels, whose brick route has levels, and a MaskedImage, whose
@@ -48,7 +48,7 @@ LOD_KINDS = [
     "image",
     "labels",
     "masked_image",
-    "gaussian_splat",
+    "multiscale_gaussian_splat",
 ]
 
 ALL_CONTROLS = [
@@ -82,7 +82,7 @@ def _field_item(kind: str, fields: list[str]) -> Control:
     """The field control of *kind*, naming *fields*."""
     if kind in IMAGE_KINDS:
         return ImageControl(fields=fields)
-    if kind == "gaussian_splat":
+    if kind == "multiscale_gaussian_splat":
         return GaussianSplatControl(fields=fields)
     return FieldControls(fields)
 
@@ -104,7 +104,7 @@ def test_there_are_eleven_visual_kinds_and_sixteen_models():
         "points",
         "lines",
         "graph",
-        "gaussian_splat",
+        "multiscale_gaussian_splat",
     ]
     assert list(FIELD_KINDS) == KINDS
     assert {cls for allowed in ALLOWED_CONTROLS.values() for cls in allowed} == set(
@@ -117,7 +117,7 @@ def test_there_are_eleven_visual_kinds_and_sixteen_models():
     ("control_cls", "kinds"),
     [
         (ImageControl, IMAGE_KINDS),
-        (GaussianSplatControl, ["gaussian_splat"]),
+        (GaussianSplatControl, ["multiscale_gaussian_splat"]),
         (FieldControls, FIELD_CONTROL_KINDS),
         (LevelOfDetailControl, LOD_KINDS),
         (BoundingBoxControl, KINDS),
@@ -263,7 +263,7 @@ def test_an_image_control_on_another_visual_names_field_controls(kind):
 )
 def test_another_field_control_on_gaussian_splats_names_their_own(item):
     with pytest.raises(ValueError, match=r"GaussianSplatControl\(fields="):
-        validate_controls([item], "gaussian_splat", "v")
+        validate_controls([item], "multiscale_gaussian_splat", "v")
 
 
 def test_a_gaussian_splat_control_on_another_visual_names_that_visuals_own():

@@ -21,9 +21,9 @@ from cellier.visuals import (
     GaussianSplatBox,
     GaussianSplatChannelAppearance,
     GaussianSplatHighlight,
-    GaussianSplatRenderConfig,
     GaussianSplatSphere,
-    GaussianSplatVisual,
+    MultiscaleGaussianSplatRenderConfig,
+    MultiscaleGaussianSplatVisual,
 )
 from tests.render import _gaussian_splat_scene as scenes
 from tests.render._gaussian_splat_scene import GaussianSplatScene, clipping_plane
@@ -206,7 +206,7 @@ def test_replaced_channels_are_drawn_and_heard():
 
 def test_more_visible_channels_than_asked_for_are_refused():
     channels = {0: _channel(), 1: _channel(visible=False)}
-    config = GaussianSplatRenderConfig(max_channels=1)
+    config = MultiscaleGaussianSplatRenderConfig(max_channels=1)
     with pytest.raises(ValueError, match="max_channels is 1"):
         GaussianSplatScene(
             YX, channels={0: _channel(), 1: _channel()}, render_config=config
@@ -349,7 +349,9 @@ def test_a_coarsest_level_that_does_not_fit_is_refused():
             YX,
             scenes.store(table),
             channels={0: _channel()},
-            render_config=GaussianSplatRenderConfig(gpu_budget_bytes=12 * 4096 * 48),
+            render_config=MultiscaleGaussianSplatRenderConfig(
+                gpu_budget_bytes=12 * 4096 * 48
+            ),
         )
 
 
@@ -389,7 +391,9 @@ def test_the_model_round_trips():
             shape=GaussianSplatSphere(center=(0.0, 0.0, 0.0), radius=1.0), mode="keep"
         ),
     )
-    again = GaussianSplatVisual.model_validate_json(scene.visual.model_dump_json())
+    again = MultiscaleGaussianSplatVisual.model_validate_json(
+        scene.visual.model_dump_json()
+    )
     assert again.channels == scene.visual.channels
     assert again.highlight == scene.visual.highlight
     assert again.render_config == scene.visual.render_config
@@ -650,7 +654,7 @@ def test_hidden_channels_and_what_lights_nothing_keep_their_limits():
 
 def test_several_visuals_get_the_same_limits():
     one = GaussianSplatScene(YX, channels={0: _channel()})
-    other = one.controller.add_gaussian_splat(
+    other = one.controller.add_gaussian_splat_multiscale(
         one.store, one.scene_id, {0: _channel()}, transform=one.visual.transform
     )
     one.controller.add_canvas(scene_id=one.scene_id, canvas_size=(64, 48))

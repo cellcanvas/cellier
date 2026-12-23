@@ -9,7 +9,7 @@ from pydantic import ConfigDict, field_serializer, field_validator
 
 from cellier._model import CellierModel
 from cellier.data.gaussian_splat._base_store import (
-    BaseGaussianSplatStore,
+    BaseMultiscaleGaussianSplatStore,
     check_brick_table,
 )
 from cellier.data.gaussian_splat._declaration import (
@@ -51,7 +51,7 @@ class GaussianSplatLevel(CellierModel):
         }
 
 
-class GaussianSplatMemoryStore(BaseGaussianSplatStore):
+class MultiscaleGaussianSplatMemoryStore(BaseMultiscaleGaussianSplatStore):
     """Localizations and their coarser levels, held in RAM.
 
     Made by `build_levels` with ``out=None``.
@@ -74,9 +74,11 @@ class GaussianSplatMemoryStore(BaseGaussianSplatStore):
         The level 0 identity.  Not normally passed.
     """
 
-    store_type: Literal["gaussian_splat_memory"] = "gaussian_splat_memory"
+    store_type: Literal["multiscale_gaussian_splat_memory"] = (
+        "multiscale_gaussian_splat_memory"
+    )
     DATASET_INFO_LABEL: ClassVar[str] = "in-memory localizations"
-    name: str = "gaussian_splat_memory_store"
+    name: str = "multiscale_gaussian_splat_memory_store"
     declaration: GaussianSplatDeclaration
     levels: list[GaussianSplatLevel]
 

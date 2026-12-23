@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from cellier.data.gaussian_splat import (
         GaussianSplatMemoryStore,
         GaussianSplatParquetStore,
+        MultiscaleGaussianSplatMemoryStore,
     )
     from cellier.data.graph._graph_memory_store import GraphMemoryStore
     from cellier.data.image._image_memory_store import ImageMemoryStore
@@ -64,11 +65,15 @@ if TYPE_CHECKING:
     from cellier.visuals import ClippingPlane, RenderPlane
     from cellier.visuals._base_visual import VisualOutline
     from cellier.visuals._gaussian_splat import (
-        GaussianSplatAppearance,
         GaussianSplatChannelAppearance,
         GaussianSplatHighlight,
-        GaussianSplatRenderConfig,
+        MultiscaleGaussianSplatAppearance,
+        MultiscaleGaussianSplatRenderConfig,
+        MultiscaleGaussianSplatVisual,
+    )
+    from cellier.visuals._gaussian_splat_memory import (
         GaussianSplatVisual,
+        InMemoryGaussianSplatAppearance,
     )
     from cellier.visuals._graph_memory import (
         GraphAppearance,
@@ -1911,36 +1916,36 @@ class Viewer(ControlsRegistryMixin, RenderSettingsMixin):
         self._store_controls([visual.id], controls)
         return visual
 
-    def add_gaussian_splat(
+    def add_gaussian_splat_multiscale(
         self,
-        data: GaussianSplatMemoryStore | GaussianSplatParquetStore | UUID,
+        data: MultiscaleGaussianSplatMemoryStore | GaussianSplatParquetStore | UUID,
         channels: dict[int, GaussianSplatChannelAppearance],
-        appearance: GaussianSplatAppearance | None = None,
-        name: str = "gaussian_splat",
+        appearance: MultiscaleGaussianSplatAppearance | None = None,
+        name: str = "multiscale_gaussian_splat",
         transform: BaseTransform | None = None,
         controls: list[Control] | None = None,
         *,
         highlight: GaussianSplatHighlight | None = None,
         pick_write: bool = True,
         clipping_planes: Sequence[ClippingPlane] = (),
-        render_config: GaussianSplatRenderConfig | None = None,
-    ) -> GaussianSplatVisual:
+        render_config: MultiscaleGaussianSplatRenderConfig | None = None,
+    ) -> MultiscaleGaussianSplatVisual:
         """Add single-molecule localizations, drawn as Gaussians of light.
 
         Parameters
         ----------
-        data : GaussianSplatMemoryStore, GaussianSplatParquetStore or UUID
+        data : MultiscaleGaussianSplatMemoryStore, GaussianSplatParquetStore or UUID
             Backing data store or the UUID of an already-registered store.
         channels : dict[int, GaussianSplatChannelAppearance]
             How each channel is drawn, by its number in the store.  A channel
             left out is not drawn or loaded.  Each needs ``contrast_limits``,
             in localizations per square data unit, and a ``color``.
             `estimate_contrast_limits` gives limits to start from.
-        appearance : GaussianSplatAppearance or None
-            Shared by the channels.  Defaults to ``GaussianSplatAppearance()``
+        appearance : MultiscaleGaussianSplatAppearance or None
+            Shared by the channels.  Defaults to ``MultiscaleGaussianSplatAppearance()``
             when ``None``.
         name : str
-            Human-readable label. Default ``"gaussian_splat"``.
+            Human-readable label. Default ``"multiscale_gaussian_splat"``.
         transform : BaseTransform or None
             Data-to-world transform. Defaults to identity when ``None``.
         controls : list[Control] or None
@@ -1958,17 +1963,17 @@ class Viewer(ControlsRegistryMixin, RenderSettingsMixin):
             drawn only on the kept side of every enabled plane.  Build them
             from ``data.data_coordinate_systems[0]``.  They can be changed
             later by assigning ``visual.clipping_planes``.  Default none.
-        render_config : GaussianSplatRenderConfig or None
+        render_config : MultiscaleGaussianSplatRenderConfig or None
             GPU budget and loading.  Defaults to
-            ``GaussianSplatRenderConfig()`` when ``None``.
+            ``MultiscaleGaussianSplatRenderConfig()`` when ``None``.
 
         Returns
         -------
-        GaussianSplatVisual
+        MultiscaleGaussianSplatVisual
         """
-        controls = validate_controls(controls, "gaussian_splat", name)
+        controls = validate_controls(controls, "multiscale_gaussian_splat", name)
         self._check_controls_docks(controls, name)
-        visual = self._controller.add_gaussian_splat(
+        visual = self._controller.add_gaussian_splat_multiscale(
             self._resolve_data_store(data),
             self._scene.id,
             channels,
@@ -1982,6 +1987,48 @@ class Viewer(ControlsRegistryMixin, RenderSettingsMixin):
         )
         self._store_controls([visual.id], controls)
         return visual
+
+    def add_gaussian_splat(
+        self,
+        data: GaussianSplatMemoryStore | UUID,
+        channels: dict[int, GaussianSplatChannelAppearance],
+        appearance: InMemoryGaussianSplatAppearance | None = None,
+        name: str = "gaussian_splat_memory",
+        transform: BaseTransform | None = None,
+    ) -> GaussianSplatVisual:
+        """Add Gaussian splats that are rewritten as often as every frame.
+
+        Write frames with ``data.write(...)`` or ``data.write_instances(...)``
+        from the GUI thread; each goes straight to the GPU and is drawn on
+        the next frame.  Canvases draw at most ``max_fps`` frames a second
+        (default 30).
+
+        Parameters
+        ----------
+        data : GaussianSplatMemoryStore or UUID
+            Backing data store or the UUID of an already-registered store.
+        channels : dict[int, GaussianSplatChannelAppearance]
+            How each channel is drawn, by the number splats carry (0 to 63).
+            Contrast limits are in summed weight per square data unit.
+        appearance : InMemoryGaussianSplatAppearance or None
+            Shared by the channels.  Defaults to ``InMemoryGaussianSplatAppearance()``.
+        name : str
+            Human-readable label.  Default ``"gaussian_splat_memory"``.
+        transform : BaseTransform or None
+            Data-to-world transform.  Defaults to identity when ``None``.
+
+        Returns
+        -------
+        GaussianSplatVisual
+        """
+        return self._controller.add_gaussian_splat(
+            self._resolve_data_store(data),
+            self._scene.id,
+            channels,
+            appearance,
+            name,
+            transform=transform,
+        )
 
     def add_graph(
         self,

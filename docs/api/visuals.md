@@ -88,17 +88,31 @@ example to show a time window.
 
 ## Gaussian splats
 
-Single-molecule localizations drawn as Gaussians of light.  Build the store with
-[`build_levels`](data.md#cellier.data.build_levels) and the visual with
-`Viewer.add_gaussian_splat`.
+Gaussians of light.  The channel appearance and the highlight shapes are shared
+by both visuals.
 
-::: cellier.visuals.GaussianSplatVisual
-::: cellier.visuals.GaussianSplatAppearance
 ::: cellier.visuals.GaussianSplatChannelAppearance
 ::: cellier.visuals.GaussianSplatHighlight
 ::: cellier.visuals.GaussianSplatSphere
 ::: cellier.visuals.GaussianSplatBox
-::: cellier.visuals.GaussianSplatRenderConfig
+
+### In-memory Gaussian splats
+
+One set of splats, replaced as a whole on each write: for splats computed every
+frame.  Add with `Viewer.add_gaussian_splat`.
+
+::: cellier.visuals.GaussianSplatVisual
+::: cellier.visuals.InMemoryGaussianSplatAppearance
+
+### Multiscale Gaussian splats
+
+Single-molecule localizations with merged levels of detail.  Build the store
+with [`build_levels`](data.md#cellier.data.build_levels) and the visual with
+`Viewer.add_gaussian_splat_multiscale`.
+
+::: cellier.visuals.MultiscaleGaussianSplatVisual
+::: cellier.visuals.MultiscaleGaussianSplatAppearance
+::: cellier.visuals.MultiscaleGaussianSplatRenderConfig
 
 ## Overlays
 

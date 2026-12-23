@@ -46,8 +46,8 @@ def _():
     from cellier.scene.dims import spatial_axes
     from cellier.transform import Axis
     from cellier.visuals import (
-        GaussianSplatAppearance,
         GaussianSplatChannelAppearance,
+        MultiscaleGaussianSplatAppearance,
     )
 
     return (
@@ -57,7 +57,7 @@ def _():
         DownsampledAxis,
         Layout,
         LoadingIndicator,
-        GaussianSplatAppearance,
+        MultiscaleGaussianSplatAppearance,
         GaussianSplatChannelAppearance,
         GaussianSplatControl,
         Viewer,
@@ -111,7 +111,7 @@ def _(Axis, ChannelColumn, DownsampledAxis, build_levels, table):
 @app.cell
 def _(
     LoadingIndicator,
-    GaussianSplatAppearance,
+    MultiscaleGaussianSplatAppearance,
     GaussianSplatChannelAppearance,
     GaussianSplatControl,
     Viewer,
@@ -121,7 +121,7 @@ def _(
     viewer = Viewer(
         spatial_axes("z", "y", "x"), displayed_axes=("y", "x"), gui="anywidget"
     )
-    _visual = viewer.add_gaussian_splat(
+    _visual = viewer.add_gaussian_splat_multiscale(
         store,
         {
             0: GaussianSplatChannelAppearance(
@@ -131,7 +131,7 @@ def _(
                 contrast_limits=(0.0, 0.02), color="#33ff66"
             ),
         },
-        GaussianSplatAppearance(depth_projection="slab"),
+        MultiscaleGaussianSplatAppearance(depth_projection="slab"),
         controls=[
             GaussianSplatControl(
                 fields=[

@@ -15,7 +15,7 @@ from cellier.data.gaussian_splat._scale import linear_part, world_per_data
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from cellier.data.gaussian_splat._base_store import BaseGaussianSplatStore
+    from cellier.data.gaussian_splat._base_store import BaseMultiscaleGaussianSplatStore
     from cellier.transform import BaseTransform
 
 #: Footprints are cut at this many standard deviations, as they are drawn.
@@ -29,7 +29,7 @@ _MAX_ROWS = 20_000_000
 
 
 def estimate_contrast_limits(
-    store: BaseGaussianSplatStore,
+    store: BaseMultiscaleGaussianSplatStore,
     *,
     level: int,
     axis: str | None,
@@ -49,7 +49,7 @@ def estimate_contrast_limits(
 
     Parameters
     ----------
-    store : GaussianSplatMemoryStore or GaussianSplatParquetStore
+    store : MultiscaleGaussianSplatMemoryStore or GaussianSplatParquetStore
         Whose channels.
     level : int
         The level to read.  Its means are exact at every level; a coarse one
