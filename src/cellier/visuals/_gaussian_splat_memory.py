@@ -37,6 +37,30 @@ class InMemoryGaussianSplatAppearance(CellierEventedModel):
     depth_test : bool
         In a 3D view, drop splats at or behind the depth of what was drawn
         before them.  Default ``True``.  A 2D view never tests depth.
+    color_mode : {"uniform", "vertex"}
+        Where colour comes from.  ``"uniform"`` (default) is each channel's
+        ``color``.  ``"vertex"`` is each splat's own, from
+        ``GaussianSplatMemoryStore.write(colors=...)``.  A pixel then
+        shows the mean colour of its splats, weighted by what each adds
+        there.  A splat's alpha scales what it adds, and a splat of alpha 0
+        is not drawn.  The channels' ``contrast_limits``, ``opacity`` and
+        ``visible`` still apply; their ``color``, its alpha included, does
+        not.
+    transparency_mode : {"add", "weighted_blend"}
+        ``"add"`` (default) adds the splats' light to the picture: brightness
+        is density.  With ``"weighted_blend"`` they cover what was drawn
+        before them, and near splats cover far ones: nothing is sorted, but
+        the nearer a splat, the more it weighs in the pixel's mean colour.
+        A density at the upper contrast limit then covers 63% of what is
+        behind.  It is softer than true occlusion, shows little with one
+        uniform colour, and works within this visual alone: another splat
+        visual is drawn wholly before or after it.  A 2D view, which
+        has no depth, always adds.  On other visuals ``"weighted_blend"``
+        weighs by alpha, not by depth.
+    depth_weight : float
+        With ``"weighted_blend"``, how much more near splats weigh: *e* to
+        this power, from the far end of the data to the near end.  0 to 8,
+        default 4.  About 2 suits thin, see-through data and 8 dense surfaces.
     extra_sigma : tuple[float, ...] or None
         Added in quadrature to every splat's sigma, one number per data
         axis, in data units.  ``None`` (default) adds nothing.
@@ -60,6 +84,9 @@ class InMemoryGaussianSplatAppearance(CellierEventedModel):
     visible: bool = True
     render_order: int = 1
     depth_test: bool = True
+    color_mode: Literal["uniform", "vertex"] = "uniform"
+    transparency_mode: Literal["add", "weighted_blend"] = "add"
+    depth_weight: float = Field(default=4.0, ge=0, le=8)
     extra_sigma: tuple[float, ...] | None = None
     floor_px: float = Field(default=0.6, gt=0)
     cutoff: float = Field(default=3.0, gt=0, le=6)

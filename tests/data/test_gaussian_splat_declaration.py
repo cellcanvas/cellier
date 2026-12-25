@@ -8,13 +8,14 @@ from pydantic import ValidationError
 
 from cellier.data import (
     ChannelColumn,
+    ColorColumns,
     DownsampledAxis,
     GaussianSplatDeclaration,
     SlicedAxis,
     build_levels,
 )
 from cellier.transform import Axis
-from tests.data._gaussian_splat import declaration, space, steps, table
+from tests.data._gaussian_splat import COLOR, declaration, space, steps, table
 
 
 def _declare(**kwargs):
@@ -50,6 +51,34 @@ def test_a_sliced_column_may_also_be_an_attribute_and_nothing_else_may():
         _declare(attributes=("sigma_x",))
     with pytest.raises(ValidationError, match="'channel' has two roles"):
         _declare(drop=("channel",))
+
+
+def test_a_colour_column_has_one_role():
+    declared = _declare(color=COLOR)
+    assert declared.color_columns == ("red", "green", "blue", "alpha")
+    assert {"r", "g", "b", "a"} <= set(declared.source_columns)
+    with pytest.raises(ValidationError, match="'r' has two roles"):
+        _declare(color=COLOR, attributes=("r",))
+    with pytest.raises(ValidationError, match="'r' has two roles"):
+        _declare(color=ColorColumns(red="r", green="r", blue="b"))
+    # The source may use the stored names.
+    named = ColorColumns(red="red", green="green", blue="blue")
+    assert _declare(color=named).color_columns == declared.color_columns
+
+
+def test_a_declaration_without_a_colour_does_not_mention_it():
+    """Releases without the field refuse it, and can read these files."""
+    for mode in ("python", "json"):
+        assert "color" not in _declare().model_dump(mode=mode)
+    for declared in (_declare(), _declare(color=COLOR)):
+        text = declared.model_dump_json()
+        assert GaussianSplatDeclaration.model_validate_json(text) == declared
+
+
+def test_the_json_schema_has_the_fields():
+    for mode in ("validation", "serialization"):
+        schema = GaussianSplatDeclaration.model_json_schema(mode=mode)
+        assert set(schema["properties"]) == set(GaussianSplatDeclaration.model_fields)
 
 
 def test_an_attribute_may_not_take_the_name_of_a_stored_column():

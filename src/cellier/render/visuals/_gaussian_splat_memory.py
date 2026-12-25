@@ -12,6 +12,11 @@ from cellier.data.gaussian_splat._scale import linear_part, world_per_data
 from cellier.render._spaces import affine_for_node
 from cellier.render._splats import INSTANCE_DTYPE, SplatChannel, SplatNode
 from cellier.render.visuals._aabb import box_wireframe_positions, make_aabb_line
+from cellier.render.visuals._gaussian_splat import (
+    check_extra_sigma,
+    raise_flat_data,
+    splat_channel,
+)
 from cellier.transform import NonAffineTransformError, effective_transform
 
 if TYPE_CHECKING:
@@ -66,6 +71,7 @@ class GFXGaussianSplatMemoryVisual:
             raise RuntimeError(
                 "SPLAT_INSTANCE_DTYPE no longer matches the splat shaders' layout."
             )
+        check_extra_sigma(visual_model.appearance.extra_sigma, store.ndim, "axes")
         self.visual_model_id: UUID = visual_model.id
         self.render_modes = render_modes
         self._model = visual_model
@@ -198,6 +204,8 @@ class GFXGaussianSplatMemoryVisual:
         # Cellier's displayed order is pygfx's reversed.
         out[:n_rendered, :n_axes] = columns[::-1]
         out[:n_rendered, 3] = offset[::-1]
+        if n_rendered == 3 and n_axes == 2:
+            raise_flat_data(out)
         out[3, 3] = 1.0
         return out
 
@@ -215,9 +223,7 @@ class GFXGaussianSplatMemoryVisual:
         if matrix is None:
             return
         self.node.data_matrix = matrix
-        self.node.material.depth_test = (
-            self._model.appearance.depth_test and len(self._displayed) == 3
-        )
+        self._apply_displayed()
         self._apply_bounds()
         self._apply_channels()
 
@@ -255,15 +261,17 @@ class GFXGaussianSplatMemoryVisual:
         hidden = SplatChannel((0.0, 0.0, 0.0), (0.0, 1.0), visible=False)
         slots = [hidden] * (max(channels) + 1)
         factor = self._limit_factor()
+        per_splat = self._model.appearance.color_mode == "vertex"
         for number, channel in channels.items():
-            low, high = channel.contrast_limits
-            slots[number] = SplatChannel(
-                color=tuple(float(v) for v in gfx.Color(channel.color).to_physical()),
-                limits=(low * factor, high * factor),
-                opacity=float(channel.opacity),
-                visible=bool(channel.visible),
-            )
+            slots[number] = splat_channel(channel, factor, per_splat=per_splat)
         self.node.channels = tuple(slots)
+
+    def _apply_displayed(self) -> None:
+        """Set what depends on whether the view is 3D."""
+        a, node = self._model.appearance, self.node
+        in_3d = self._displayed is not None and len(self._displayed) == 3
+        node.material.depth_test = a.depth_test and in_3d
+        node.transparency_mode = a.transparency_mode if in_3d else "add"
 
     def _apply_appearance(self) -> None:
         a = self._model.appearance
@@ -273,14 +281,13 @@ class GFXGaussianSplatMemoryVisual:
         node.floor_px = a.floor_px
         node.cutoff = a.cutoff
         node.depth_falloff = a.depth_falloff
+        node.color_mode = a.color_mode
+        node.depth_weight = a.depth_weight
         node.half_resolution_while_moving = a.camera_motion == "half_resolution"
-        node.material.depth_test = (
-            a.depth_test and self._displayed is not None and len(self._displayed) == 3
-        )
+        self._apply_displayed()
         variance = np.zeros(3)
         if a.extra_sigma is not None:
-            sigma = np.asarray(a.extra_sigma, np.float64)[:3]
-            variance[: len(sigma)] = np.square(sigma)
+            variance[: len(a.extra_sigma)] = np.square(a.extra_sigma)
         node.extra_variance = tuple(variance)
 
     def set_clipping_planes(self, planes: Any) -> None:
@@ -307,6 +314,8 @@ class GFXGaussianSplatMemoryVisual:
 
     def on_appearance_changed(self, event: Any) -> None:
         self._apply_appearance()
+        if event.field_name == "color_mode":
+            self._apply_channels()
 
     def on_channel_appearance_changed(self, event: Any) -> None:
         self._apply_channels()

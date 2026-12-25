@@ -61,6 +61,7 @@ A table of single-molecule localizations, with merged levels of detail.
 ::: cellier.data.DownsampledAxis
 ::: cellier.data.SlicedAxis
 ::: cellier.data.ChannelColumn
+::: cellier.data.ColorColumns
 ::: cellier.data.GaussianSplatDeclaration
 ::: cellier.data.MultiscaleGaussianSplatMemoryStore
 ::: cellier.data.GaussianSplatParquetStore

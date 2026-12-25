@@ -5,6 +5,16 @@ covariance.  The fragments add each splat's mass to a fixed-point buffer, two
 u32 per pixel and slot, and a full-screen pass maps the sums through contrast
 limits and colours and adds the light to the scene.
 
+Splats drawn in their own colours (``color_mode="vertex"``) also need the mean
+colour of a pixel: the sums of mass times red, green and blue.  Where the GPU
+can, these are blended into a float texture in the same draw (see
+`cellier.render._float_blend`); elsewhere they are three more fixed-point sums.
+
+With ``transparency_mode="weighted_blend"`` the picture is covered, not lit: the
+mass becomes a thickness, and near splats weigh more in the mean colour, so that
+they seem to be in front.  Nothing is sorted.  One more sum, of mass times
+weight, tells the share of each slot.
+
 This does not fit in a pygfx render pass.  It needs two passes of its own,
 and the first reads the scene's depth as a texture, which cannot be attached
 at the same time (the hardware depth test does not stop a fragment's storage
@@ -31,6 +41,7 @@ import wgpu
 from pygfx.renderers.wgpu import register_wgpu_render_function
 from pygfx.renderers.wgpu.engine.shared import get_shared
 
+from cellier.render import _float_blend
 from cellier.render._cellier_blender import get_depth_view
 from cellier.scene.cameras import orbit_distance
 
@@ -65,14 +76,20 @@ def _wgsl(*names: str) -> str:
 
 
 SPLAT_ACCUMULATE_WGSL: str = _wgsl("splat_vertex.wgsl", "splat_accumulate.wgsl")
+SPLAT_BLEND_WGSL: str = _wgsl("splat_accumulate_blend.wgsl")
 SPLAT_PICK_WGSL: str = _wgsl("splat_vertex.wgsl", "splat_pick.wgsl")
-SPLAT_RESOLVE_WGSL: str = _wgsl("splat_resolve.wgsl")
+SPLAT_RESOLVE_WGSL: str = _wgsl("splat_resolve.wgsl", "splat_resolve_atomic.wgsl")
+SPLAT_RESOLVE_BLEND_WGSL: str = _wgsl("splat_resolve.wgsl", "splat_resolve_blend.wgsl")
 
 #: Units of the accumulation buffer per localization.
 FIXED_SCALE: float = 2.0**24
 
-#: Bytes of accumulation per pixel and slot (two u32).
-BYTES_PER_PIXEL_SLOT: int = 8
+#: Bytes of accumulation per pixel and sum (two u32).
+BYTES_PER_PIXEL_SUM: int = 8
+
+#: Whether colours and depth weights may be blended where the GPU can; off for
+#: the atomic sums.
+FLOAT_BLENDING: bool = True
 
 #: Slots (visible channels) the resolve shader has room for.
 MAX_SPLAT_SLOTS: int = 16
@@ -140,15 +157,43 @@ def target_depth(camera: gfx.Camera) -> float:
     return 0.0 if distance is None else float(distance)
 
 
-def canvas_refusal(size: tuple[int, int], n_slots: int) -> str | None:
+def blends_sums(n_slots: int, color_mode: str, transparency_mode: str = "add") -> bool:
+    """Whether a node's sums besides the mass are blended, not added with atomics."""
+    return (
+        _sums_with_atomics(color_mode, transparency_mode) > 1
+        and FLOAT_BLENDING
+        and 0 < n_slots <= _float_blend.blend_layers()
+    )
+
+
+def _sums_with_atomics(color_mode: str, transparency_mode: str) -> int:
+    """The mass; the weighted mass; that times red, green and blue."""
+    return 1 + (transparency_mode == "weighted_blend") + 3 * (color_mode == "vertex")
+
+
+def sums_per_slot(n_slots: int, color_mode: str, transparency_mode: str = "add") -> int:
+    """Sums each slot of a node takes in the accumulation buffer."""
+    if blends_sums(n_slots, color_mode, transparency_mode):
+        return 1
+    return _sums_with_atomics(color_mode, transparency_mode)
+
+
+def canvas_refusal(
+    size: tuple[int, int],
+    n_slots: int,
+    color_mode: str = "uniform",
+    transparency_mode: str = "add",
+) -> str | None:
     """Why a canvas of *size* pixels cannot draw *n_slots* slots, or ``None``."""
     limits = get_shared().device.limits
-    nbytes = size[0] * size[1] * n_slots * BYTES_PER_PIXEL_SLOT
+    n_sums = n_slots * sums_per_slot(n_slots, color_mode, transparency_mode)
+    nbytes = size[0] * size[1] * n_sums * BYTES_PER_PIXEL_SUM
     most = min(limits["max-storage-buffer-binding-size"], limits["max-buffer-size"])
     if nbytes <= most:
         return None
+    own = " with colors per splat" if color_mode == "vertex" else ""
     return (
-        f"{n_slots} splat channels on a canvas of {size[0]} x {size[1]} pixels "
+        f"{n_slots} splat channels{own} on a canvas of {size[0]} x {size[1]} pixels "
         f"take {nbytes:,} bytes, and this GPU binds at most {most:,}."
     )
 
@@ -159,7 +204,8 @@ class SplatChannel(NamedTuple):
     Parameters
     ----------
     color : tuple[float, float, float]
-        Linear rgb.
+        Linear rgb.  With colours per splat it multiplies theirs, so white
+        shows them as they are.
     limits : tuple[float, float]
         Densities, in localizations per square world unit, that give none
         and all of ``color``.
@@ -247,6 +293,15 @@ class SplatNode(gfx.WorldObject):
     half_resolution_while_moving : bool
         Accumulate at half the pixels on each axis while the renderer's
         ``camera_moving`` is set.
+    color_mode : {"uniform", "vertex"}
+        ``"vertex"`` draws each splat in its own colour, its mass multiplied by
+        its alpha.  A region with a channel of its own keeps to that channel.
+    transparency_mode : {"add", "weighted_blend"}
+        ``"add"`` adds light.  ``"weighted_blend"`` covers what is behind the
+        node, with a mean colour in which near splats count more.
+    depth_weight : float
+        How much more, with ``"weighted_blend"``: *e* to this power over the
+        diagonal of ``bounds``.
     """
 
     def __init__(
@@ -259,6 +314,9 @@ class SplatNode(gfx.WorldObject):
         extra_variance: tuple[float, float, float] = (0.0, 0.0, 0.0),
         depth_falloff: float = 0.0,
         half_resolution_while_moving: bool = False,
+        color_mode: str = "uniform",
+        transparency_mode: str = "add",
+        depth_weight: float = 4.0,
     ) -> None:
         super().__init__(material=SplatMaterial(depth_test=depth_test))
         self.channels = tuple(channels)
@@ -267,6 +325,9 @@ class SplatNode(gfx.WorldObject):
         self.extra_variance = extra_variance
         self.depth_falloff = depth_falloff
         self.half_resolution_while_moving = half_resolution_while_moving
+        self.color_mode = color_mode
+        self.transparency_mode = transparency_mode
+        self.depth_weight = depth_weight
         #: What to draw, as ``(first_instance, count)`` runs.
         self.runs: tuple[tuple[int, int], ...] = ()
         #: The box the scene's bounds count for this node, ``(2, 3)``.
@@ -295,6 +356,19 @@ class SplatNode(gfx.WorldObject):
         """Slots a pixel needs: the visible channels, and a highlight's own."""
         own = self.region is not None and self.region.channel is not None
         return len(self.visible_channels) + own
+
+    @property
+    def n_sums(self) -> int:
+        """Sums a pixel needs in the accumulation buffer."""
+        return self.n_slots * sums_per_slot(
+            self.n_slots, self.color_mode, self.transparency_mode
+        )
+
+    @property
+    def n_color_layers(self) -> int:
+        """Float layers a pixel needs, for sums that are blended."""
+        modes = self.color_mode, self.transparency_mode
+        return self.n_slots if blends_sums(self.n_slots, *modes) else 0
 
     @property
     def draws_something(self) -> bool:
@@ -460,11 +534,16 @@ class SplatStep:
         self._pipelines: dict[str, wgpu.GPURenderPipeline] = {}
         self._accumulation: wgpu.GPUBuffer | None = None
         self._placeholder: wgpu.GPUTexture | None = None
+        self._colors: wgpu.GPUTexture | None = None
 
     @property
     def nbytes(self) -> int:
-        """Bytes of GPU memory held by the accumulation buffer."""
-        return 0 if self._accumulation is None else self._accumulation.size
+        """Bytes of GPU memory held by the accumulation buffer and colours."""
+        n = 0 if self._accumulation is None else self._accumulation.size
+        if self._colors is not None:
+            width, height, layers = self._colors.size
+            n += width * height * layers * _float_blend.BYTES_PER_LAYER
+        return n
 
     def close(self) -> None:
         """Free the targets."""
@@ -474,12 +553,30 @@ class SplatStep:
         if self._placeholder is not None:
             self._placeholder.destroy()
             self._placeholder = None
+        self._free_colors()
 
-    def ensure_targets(self, size: tuple[int, int], n_slots: int) -> None:
-        """Make room for *n_slots* slots on a canvas of *size* pixels.
+    def _free_colors(self) -> None:
+        if self._colors is not None:
+            self._colors.destroy()
+            self._colors = None
+
+    def ensure_targets(
+        self, size: tuple[int, int], n_sums: int, n_color_layers: int | None = None
+    ) -> None:
+        """Make room on a canvas of *size* pixels.
 
         Called once per frame, before anything is encoded: a buffer replaced
         here must not be in a command buffer that is yet to be submitted.
+
+        Parameters
+        ----------
+        size : tuple[int, int]
+            The canvas in physical pixels.
+        n_sums : int
+            Sums per pixel in the accumulation buffer.
+        n_color_layers : int or None
+            Float layers for blended colours; 0 frees them.  ``None`` leaves
+            them as they are.
         """
         width, height = size
         if self._placeholder is None or self._placeholder.size[:2] != (width, height):
@@ -494,8 +591,22 @@ class SplatStep:
             if self._accumulation is not None:
                 self._accumulation.destroy()
                 self._accumulation = None
-        nbytes = width * height * n_slots * BYTES_PER_PIXEL_SLOT
-        if self.nbytes < nbytes:
+            self._free_colors()
+        if n_color_layers == 0:
+            self._free_colors()
+        elif n_color_layers is not None and (
+            self._colors is None or self._colors.size[2] < n_color_layers
+        ):
+            self._free_colors()
+            self._colors = self._device.create_texture(
+                size=(width, height, n_color_layers),
+                format=_float_blend.FORMAT,
+                usage=wgpu.TextureUsage.RENDER_ATTACHMENT
+                | wgpu.TextureUsage.TEXTURE_BINDING
+                | wgpu.TextureUsage.COPY_SRC,
+            )
+        nbytes = width * height * n_sums * BYTES_PER_PIXEL_SUM
+        if self._accumulation is None or self._accumulation.size < nbytes:
             if self._accumulation is not None:
                 self._accumulation.destroy()
             self._accumulation = self._device.create_buffer(
@@ -540,8 +651,10 @@ class SplatStep:
             reference=reference,
             camera_moving=camera_moving,
         )
-
-        pipeline = self._resolve_pipeline(color.texture.format)
+        resources = [{"buffer": resolve_uniform}, accumulation]
+        if node.n_color_layers:
+            resources.append(self._colors.create_view(dimension="2d-array"))
+        pipeline = self._resolve_pipeline(color.texture.format, node)
         render_pass = encoder.begin_render_pass(
             color_attachments=[
                 {
@@ -553,9 +666,7 @@ class SplatStep:
             ]
         )
         render_pass.set_pipeline(pipeline)
-        render_pass.set_bind_group(
-            0, self._bind_group(pipeline, {"buffer": resolve_uniform}, accumulation)
-        )
+        render_pass.set_bind_group(0, self._bind_group(pipeline, *resources))
         render_pass.draw(3)
         render_pass.end()
         return encoder.finish()
@@ -570,10 +681,12 @@ class SplatStep:
         step: int,
         reference: float,
         camera_moving: bool,
+        mass_only: bool = False,
     ) -> dict:
         """Record the splats of *node* into the accumulation buffer.
 
-        Returns the part of the buffer that holds them.
+        With *mass_only* the other sums are left out.  Returns the part of the
+        buffer that holds them.
         """
         depth = get_depth_view(blender)
         width, height = blender.size
@@ -589,24 +702,35 @@ class SplatStep:
             0,
             splat_uniforms(node, matrix, (width, height), step, reference),
         )
+        n_sums = n_slots if mass_only else node.n_sums
+        n_layers = 0 if mass_only else node.n_color_layers
         used = (
             math.ceil(width / step)
             * math.ceil(height / step)
-            * n_slots
-            * BYTES_PER_PIXEL_SLOT
+            * n_sums
+            * BYTES_PER_PIXEL_SUM
         )
         accumulation = {"buffer": self._accumulation, "offset": 0, "size": used}
         encoder.clear_buffer(self._accumulation, 0, used)
-        pipeline = self._splat_pipeline(half_resolution=step == 2)
+        pipeline = self._splat_pipeline(
+            node, half_resolution=step == 2, mass_only=mass_only
+        )
+        views = [
+            self._colors.create_view(
+                dimension="2d", base_array_layer=layer, array_layer_count=1
+            )
+            for layer in range(n_layers)
+        ]
         render_pass = encoder.begin_render_pass(
             color_attachments=[
                 {
-                    "view": self._placeholder.create_view(),
+                    "view": view,
                     "resolve_target": None,
                     "clear_value": (0, 0, 0, 0),
                     "load_op": "clear",
-                    "store_op": "discard",
+                    "store_op": "store" if n_layers else "discard",
                 }
+                for view in views or [self._placeholder.create_view()]
             ]
         )
         # Not rounded to whole accumulation pixels: a canvas pixel and the
@@ -635,6 +759,8 @@ class SplatStep:
     ) -> np.ndarray:
         """What *node* adds up to at every pixel, per square world unit.
 
+        The mass alone: with colours per splat, that is weighted by alpha, but
+        never by depth.
         Drawn again at full resolution, against the depth *blender* holds
         now: that of the finished frame.
 
@@ -667,6 +793,7 @@ class SplatStep:
             step=1,
             reference=reference,
             camera_moving=False,
+            mass_only=True,
         )
         self._device.queue.submit([encoder.finish()])
         raw = self._device.queue.read_buffer(part["buffer"], 0, part["size"])
@@ -686,10 +813,25 @@ class SplatStep:
             ],
         )
 
-    def _splat_pipeline(self, half_resolution: bool) -> wgpu.GPURenderPipeline:
-        key = f"splat, half resolution {half_resolution}"
+    def _splat_pipeline(
+        self, node: SplatNode, *, half_resolution: bool, mass_only: bool
+    ) -> wgpu.GPURenderPipeline:
+        # Blended sums are not chosen by constants: the targets hold them all.
+        n_layers = 0 if mass_only else node.n_color_layers
+        with_atomics = not mass_only and not n_layers
+        constants = {
+            "HALF_RESOLUTION": float(half_resolution),
+            **_mode_constants(node, sums=with_atomics),
+        }
+        key = f"splat, {constants}, {n_layers} layers"
         if key not in self._pipelines:
-            module = self._device.create_shader_module(code=SPLAT_ACCUMULATE_WGSL)
+            code = SPLAT_ACCUMULATE_WGSL
+            targets = [{"format": _PLACEHOLDER_FORMAT, "write_mask": 0}]
+            if n_layers:
+                code += _blend_targets_wgsl(n_layers) + SPLAT_BLEND_WGSL
+                blend = {"color": _ADD, "alpha": _ADD}
+                targets = [{"format": _float_blend.FORMAT, "blend": blend}] * n_layers
+            module = self._device.create_shader_module(code=code)
             self._pipelines[key] = self._device.create_render_pipeline(
                 layout="auto",
                 vertex={
@@ -700,32 +842,109 @@ class SplatStep:
                 primitive={"topology": "triangle-strip", "cull_mode": "none"},
                 fragment={
                     "module": module,
-                    "entry_point": "fs_main",
-                    "constants": {"HALF_RESOLUTION": float(half_resolution)},
-                    "targets": [{"format": _PLACEHOLDER_FORMAT, "write_mask": 0}],
+                    "entry_point": "fs_blend" if n_layers else "fs_main",
+                    "constants": constants,
+                    "targets": targets,
                 },
             )
         return self._pipelines[key]
 
-    def _resolve_pipeline(self, color_format: str) -> wgpu.GPURenderPipeline:
-        if color_format not in self._pipelines:
-            module = self._device.create_shader_module(code=SPLAT_RESOLVE_WGSL)
-            self._pipelines[color_format] = self._device.create_render_pipeline(
+    def _resolve_pipeline(
+        self, color_format: str, node: SplatNode
+    ) -> wgpu.GPURenderPipeline:
+        blended = node.n_color_layers > 0
+        constants = {
+            **_mode_constants(node, sums=True),
+            "N_SUMS": float(node.n_sums // node.n_slots),
+        }
+        covers = node.transparency_mode == "weighted_blend"
+        key = f"resolve to {color_format}, {constants}, blended {blended}"
+        if key not in self._pipelines:
+            module = self._device.create_shader_module(
+                code=SPLAT_RESOLVE_BLEND_WGSL if blended else SPLAT_RESOLVE_WGSL
+            )
+            self._pipelines[key] = self._device.create_render_pipeline(
                 layout="auto",
                 vertex={"module": module, "entry_point": "vs_main"},
                 primitive={"topology": "triangle-list"},
                 fragment={
                     "module": module,
                     "entry_point": "fs_main",
+                    "constants": constants,
                     "targets": [
                         {
                             "format": color_format,
-                            "blend": {"color": _ADD, "alpha": _OVER},
+                            "blend": {
+                                "color": _OVER if covers else _ADD,
+                                "alpha": _OVER,
+                            },
                         }
                     ],
                 },
             )
-        return self._pipelines[color_format]
+        return self._pipelines[key]
+
+
+def _mode_constants(node: SplatNode, *, sums: bool) -> dict[str, float]:
+    """The pipeline constants of a node's modes; *sums* False for the mass alone."""
+    modes = (node.color_mode, node.transparency_mode) if sums else ("uniform", "add")
+    return {
+        "PER_SPLAT_COLOR": float(modes[0] == "vertex"),
+        "WEIGHTED_BLEND": float(modes[1] == "weighted_blend"),
+        "N_SUMS": float(_sums_with_atomics(*modes)),
+    }
+
+
+def _weighted_depths(
+    node: SplatNode, clip_from_data: np.ndarray, *, perspective: bool
+) -> tuple[float, float]:
+    """``(start, 1 / range)`` of the depths that depth weights run over.
+
+    From the nearest visible corner of the node's bounds, over their diagonal.
+    The diagonal does not depend on the camera, so moving it leaves the ratio of
+    two splats' weights alone.  From the matrix, since picks and contrast fits
+    have no camera.
+
+    Parameters
+    ----------
+    node : SplatNode
+        Whose bounds.
+    clip_from_data : np.ndarray
+        ``(4, 4)``, data frame to clip coordinates.
+    perspective : bool
+        Whether depth is the clip coordinates' w, and not their z.
+    """
+    if node.bounds is None:
+        return 0.0, 0.0
+    # Bounds are in the node's frame.  A pseudo-inverse: flat data is allowed.
+    clip_from_node = clip_from_data @ np.linalg.pinv(node.data_matrix)
+    corners = np.array(np.meshgrid(*np.asarray(node.bounds, float).T, indexing="ij"))
+    corners = np.vstack([corners.reshape(3, -1), np.ones(8)])
+    depths = clip_from_node[3 if perspective else 2] @ corners
+    # In rendered units, then in units of depth.
+    world = np.asarray(node.world.matrix, float)
+    placed = (world @ corners)[:3]
+    diagonal = max(
+        float(np.linalg.norm(placed[:, i] - placed[:, 7 - i])) for i in range(4)
+    )
+    row = (clip_from_node @ np.linalg.inv(world))[3 if perspective else 2, :3]
+    span = diagonal * float(np.linalg.norm(row))
+    if span <= 1e-6 * float(np.abs(depths).max()):
+        return 0.0, 0.0  # all at one depth
+    return max(float(depths.min()), 0.0), 1.0 / span
+
+
+def _blend_targets_wgsl(n: int) -> str:
+    """The outputs of the blend shader: one target per slot, *n* of them."""
+    fields = "".join(f"    @location({i}) s{i}: vec4f,\n" for i in range(n))
+    values = "".join(
+        f"        select(vec4f(0.0), sums, slot == {i}u),\n" for i in range(n)
+    )
+    return (
+        f"\nstruct BlendTargets {{\n{fields}}};\n\n"
+        "fn blend_targets(slot: u32, sums: vec4f) -> BlendTargets {\n"
+        f"    return BlendTargets(\n{values}    );\n}}\n\n"
+    )
 
 
 def splat_uniforms(
@@ -765,12 +984,18 @@ def splat_uniforms(
     ints[28] = node.n_slots
     ints[29] = math.ceil(size[0] / step)
     ints[30] = int(node.material.depth_test)
+    ints[31] = int(node.color_mode == "vertex")
     ints[32:96] = _HIDDEN
     for slot, channel in enumerate(visible):
         ints[32 + channel] = slot
     if node.slab is not None:
         words[96:100] = (*node.slab.normal, 1.0)
         words[100:102] = node.slab.low, node.slab.high
+    if node.transparency_mode == "weighted_blend":
+        words[19] = node.depth_weight
+        words[102:104] = _weighted_depths(
+            node, clip_from_data, perspective=reference > 0
+        )
     n_clips = len(node.clips)
     if n_clips > MAX_SPLAT_CLIPS:
         raise ValueError(f"{n_clips} clipping planes; at most {MAX_SPLAT_CLIPS}")
@@ -826,7 +1051,7 @@ def _resolve_uniforms(
         drawn.append(node.region.channel)
     for slot, channel in enumerate(drawn):
         low, high = channel.limits
-        words[4 * slot : 4 * slot + 3] = np.multiply(channel.color, channel.opacity)
+        words[4 * slot : 4 * slot + 4] = (*channel.color, channel.opacity)
         words[64 + 4 * slot] = low * area
         words[65 + 4 * slot] = 1.0 / ((high - low) * area)
     ints[128] = len(drawn)

@@ -6,6 +6,7 @@ from cellier.data._types import DataStoreType
 from cellier.data.gaussian_splat import (
     SPLAT_INSTANCE_DTYPE,
     ChannelColumn,
+    ColorColumns,
     DownsampledAxis,
     GaussianSplatBrickTable,
     GaussianSplatDeclaration,
@@ -40,6 +41,7 @@ __all__ = [
     "BaseDataStore",
     "ChannelColumn",
     "ChunkRequest",
+    "ColorColumns",
     "DataStoreType",
     "DatasetInfo",
     "DownsampledAxis",

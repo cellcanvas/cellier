@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
@@ -36,6 +36,7 @@ def estimate_contrast_limits(
     pixel_size: float | Sequence[float],
     percentile: float,
     transform: BaseTransform | None,
+    color_mode: Literal["uniform", "vertex"] = "uniform",
 ) -> dict[int, tuple[float, float]]:
     """Contrast limits for each channel of a store, to pass on or to change.
 
@@ -66,6 +67,9 @@ def estimate_contrast_limits(
     transform : BaseTransform or None
         The visual's data-to-world.  It matters when the downsampled axes have
         different scales.  ``None`` states that they all have one.
+    color_mode : {"uniform", "vertex"}
+        The visual's.  With ``"vertex"`` each row counts by its weight times
+        its alpha, as it is drawn.
 
     Returns
     -------
@@ -77,8 +81,15 @@ def estimate_contrast_limits(
     ------
     ValueError
         If the axis is not one to look along, or the level or the grid is too
-        large to add up here.
+        large to add up here, or ``color_mode="vertex"`` is asked of a store
+        without colours.
     """
+    if color_mode not in ("uniform", "vertex"):
+        raise ValueError(
+            f"color_mode must be 'uniform' or 'vertex'; got {color_mode!r}."
+        )
+    if color_mode == "vertex" and not store.has_colors:
+        raise ValueError(f"color_mode='vertex': {store.name!r} has no colours.")
     names = [store.axes[i].axis.name for i in store.downsampled_axes]
     if axis is None:
         if len(names) != 2:
@@ -130,6 +141,9 @@ def estimate_contrast_limits(
     for key, found in series.items():
         position = np.concatenate([p.positions[:, plane] for p in found])
         weight = np.concatenate([p.weight for p in found])
+        if color_mode == "vertex":
+            alpha = np.concatenate([p.color[:, 3] for p in found])
+            weight = weight * (alpha / 255.0)
         covariance = np.concatenate([p.covariance[:, block] for p in found])
         image = _add_up(
             (position - low) / pixel,
@@ -137,7 +151,8 @@ def estimate_contrast_limits(
             covariance / [pixel[0] ** 2, pixel[0] * pixel[1], pixel[1] ** 2],
             tuple(shape),
         )
-        lit.setdefault(key[0], []).append(image[image > 0])
+        if image.any():  # not when every row is transparent
+            lit.setdefault(key[0], []).append(image[image > 0])
     area = float(pixel[0] * pixel[1])
     return {
         channel: (

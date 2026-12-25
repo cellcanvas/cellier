@@ -9,7 +9,8 @@
 
 struct Splat {
     clip_from_data: mat4x4f,
-    extra_variance: vec4f,     // xyz, added to the diagonal, data units^2
+    extra_variance: vec4f,     // xyz, added to the diagonal, data units^2;
+                               // w the depth weight, 0 for none
     viewport: vec2f,           // the canvas in accumulation pixels
     floor_px2: f32,
     cutoff: f32,               // in sigmas
@@ -20,10 +21,11 @@ struct Splat {
     n_slots: u32,
     acc_width: u32,
     depth_test: u32,
-    pad: u32,
+    color_mode: u32,           // 0 uniform, 1 per splat
     slot_of: array<vec4u, 16>, // channel -> slot, HIDDEN for a hidden channel
     slab: vec4f,               // xyz the normal; w 1 in a slab, else 0
-    slab_range: vec4f,         // dot(normal, p) kept between x and y
+    slab_range: vec4f,         // dot(normal, p) kept between x and y;
+                               // z where depth weights start, w 1 / their range
     clips: array<vec4f, 16>,   // kept where dot(xyz, p) >= w
     region_center: vec4f,      // the highlight's shape
     region_half: vec4f,        // a sphere: its radius on each axis
@@ -46,7 +48,7 @@ struct Instance {
     @location(1) weight: f32,
     @location(2) cov_a: vec4f,  // xx, xy, xz, yy
     @location(3) cov_b: vec2f,  // yz, zz
-    @location(4) color: vec4f,
+    @location(4) color: vec4f,  // sRGB, alpha
     @location(5) channel: u32,
 };
 
@@ -56,12 +58,28 @@ struct Footprint {
     amplitude: f32,  // peak mass per pixel, for the kernel cut at the cutoff
     scale: f32,      // what the view's depth multiplied the mass by
     slot: u32,
+    color: vec3f,    // linear rgb; white unless coloured per splat
+    weight: f32,     // by depth: 1 for the farthest, and without a depth weight
 };
 
 fn culled() -> Footprint {
     var out: Footprint;
     out.position = vec4f(-2.0, -2.0, 0.5, 1.0);
     return out;
+}
+
+fn linear_from_srgb(c: vec3f) -> vec3f {
+    return select(
+        pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045)
+    );
+}
+
+// Near splats weigh more.  Never under 1, so that the share of a far splat is
+// not rounded away in the fixed-point sums; the common factor cancels.
+fn weight_of_depth(clip: vec4f, ndc_z: f32) -> f32 {
+    let depth = select(ndc_z, clip.w, u.density_ref > 0.0);
+    let d = clamp((depth - u.slab_range.z) * u.slab_range.w, 0.0, 1.0);
+    return exp(u.extra_variance.w * (1.0 - d));
 }
 
 // erfc for x >= 0 (Abramowitz and Stegun 7.1.26, absolute error < 1.5e-7).
@@ -120,10 +138,16 @@ fn footprint(vertex: u32, in: Instance) -> Footprint {
     if (in.channel >= MAX_CHANNELS || !(in.weight > 0.0)) {
         return culled();
     }
+    let per_splat = u.color_mode == 1u;
+    // Before the highlight: a splat switched off by its alpha stays off in it.
+    if (per_splat && in.color.a <= 0.0) {
+        return culled();
+    }
     var slot = u.slot_of[in.channel / 4u][in.channel % 4u];
     if (slot == HIDDEN) {
         return culled();
     }
+    var highlighted = false;
     if (u.region_mode != 0u) {
         let inside = inside_region(in.position);
         if (u.region_mode == 2u && !inside) {
@@ -131,6 +155,7 @@ fn footprint(vertex: u32, in: Instance) -> Footprint {
         }
         if (u.region_mode == 1u && inside) {
             slot = u.region_slot;
+            highlighted = true;
         }
     }
     var cov = mat3x3f(
@@ -140,6 +165,11 @@ fn footprint(vertex: u32, in: Instance) -> Footprint {
     );
     var position = in.position;
     var mass = in.weight;
+    var color = vec3f(1.0);
+    if (per_splat && !highlighted) {
+        mass *= in.color.a;
+        color = linear_from_srgb(in.color.rgb);
+    }
     // A plane keeps the share of the splat on its side.
     for (var i = 0u; i < u.n_clips; i++) {
         let n = u.clips[i].xyz;
@@ -244,5 +274,7 @@ fn footprint(vertex: u32, in: Instance) -> Footprint {
     out.amplitude = mass * scale * u.kernel_norm / (TWO_PI * sqrt(l1 * l2));
     out.scale = scale;
     out.slot = slot;
+    out.color = color;
+    out.weight = weight_of_depth(clip, ndc.z);
     return out;
 }

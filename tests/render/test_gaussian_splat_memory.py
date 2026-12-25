@@ -12,7 +12,7 @@ from cellier.controller import CellierController
 from cellier.convenience.capture import _fit_cameras, _wait_until_loaded
 from cellier.data import SPLAT_INSTANCE_DTYPE, GaussianSplatMemoryStore
 from cellier.render._config import RenderManagerConfig
-from cellier.render._splats import FIXED_SCALE, INSTANCE_DTYPE
+from cellier.render._splats import FIXED_SCALE, INSTANCE_DTYPE, SplatNode
 from cellier.visuals import (
     GaussianSplatChannelAppearance,
     GaussianSplatVisual,
@@ -34,11 +34,20 @@ def _channel(color: str = "#ff0000") -> GaussianSplatChannelAppearance:
 class GaussianSplatMemoryScene:
     """One in-memory Gaussian splat visual on one offscreen canvas."""
 
-    def __init__(self, displayed=("z", "y", "x"), channels=None, **appearance):
-        self.store = GaussianSplatMemoryStore(bounds=BOUNDS)
+    def __init__(
+        self,
+        displayed=("z", "y", "x"),
+        channels=None,
+        *,
+        data_axes=("z", "y", "x"),
+        **appearance,
+    ):
+        self.store = GaussianSplatMemoryStore(bounds=BOUNDS[-len(data_axes) :])
         self.controller = CellierController(gui="offscreen")
         scene = self.controller.add_scene(
-            coordinate_system=WORLD, displayed_axes=displayed, name="scene"
+            coordinate_system=WORLD[-len(data_axes) :],
+            displayed_axes=displayed,
+            name="scene",
         )
         self.scene_id = scene.id
         self.visual = self.controller.add_gaussian_splat(
@@ -80,6 +89,29 @@ class GaussianSplatMemoryScene:
         return np.moveaxis(values, -1, 0)
 
 
+@pytest.mark.parametrize("n_axes", [2, 3])
+@pytest.mark.parametrize("n", [1, 2, 3, 5])
+def test_extra_sigma_needs_a_number_per_axis(n_axes, n):
+    extra = tuple(float(k + 1) for k in range(n))
+    axes = ("z", "y", "x")[-n_axes:]
+    if n == n_axes:
+        scene = GaussianSplatMemoryScene(axes, data_axes=axes, extra_sigma=extra)
+        assert scene.gfx.node.extra_variance[:n] == tuple(v * v for v in extra)
+        return
+    with pytest.raises(ValueError, match=f"{n_axes} axes"):
+        GaussianSplatMemoryScene(axes, data_axes=axes, extra_sigma=extra)
+    good = (2.0,) * n_axes
+    scene = GaussianSplatMemoryScene(axes, data_axes=axes, extra_sigma=good)
+    appearance, node = scene.visual.appearance, scene.gfx.node
+    before = node.extra_variance
+    with pytest.raises(Exception, match=f"{n_axes} axes"):
+        appearance.extra_sigma = extra
+    assert appearance.extra_sigma == good
+    assert node.extra_variance == before
+    appearance.cutoff = 2.5
+    assert node.cutoff == 2.5
+
+
 def test_the_store_layout_is_the_shaders_layout():
     assert SPLAT_INSTANCE_DTYPE == INSTANCE_DTYPE
 
@@ -105,6 +137,70 @@ def test_a_2d_store_writes_sigma_on_two_axes():
     np.testing.assert_allclose(instance["position"], [1, 2, 0], rtol=0, atol=0)
     np.testing.assert_allclose(instance["cov_a"], [0.25, 0, 0, 0.25], rtol=0, atol=0)
     np.testing.assert_allclose(instance["cov_b"], [0, 0], rtol=0, atol=0)
+
+
+@pytest.mark.parametrize(
+    ("colors", "expected"),
+    [
+        (None, [[255] * 4] * 2),
+        (np.array([1, 2, 3], "u1"), [[1, 2, 3, 255]] * 2),
+        (np.array([1, 2, 3, 0], "u1"), [[1, 2, 3, 0]] * 2),
+        (np.array([[1, 2, 3], [4, 5, 6]], "u1"), [[1, 2, 3, 255], [4, 5, 6, 255]]),
+        (np.array([[1, 2, 3, 4], [5, 6, 7, 8]], "u1"), [[1, 2, 3, 4], [5, 6, 7, 8]]),
+        ((1.0, 0.5, 0.0), [[255, 128, 0, 255]] * 2),
+        (np.array([[0, 0.2, 1, 0.4]] * 2, "f4"), [[0, 51, 255, 102]] * 2),
+        (np.array([0, 0.2, 1, 0.4], "f2"), [[0, 51, 255, 102]] * 2),
+    ],
+)
+def test_colors_are_packed(colors, expected):
+    store = GaussianSplatMemoryStore(bounds=BOUNDS)
+    store.write(np.repeat(CENTER, 2, axis=0), colors=colors)
+    assert store.instances["color"].tolist() == expected
+
+
+@pytest.mark.parametrize(
+    ("colors", "error", "message"),
+    [
+        (np.zeros((3, 4), "u1"), ValueError, "one per splat"),
+        (np.zeros((2, 2), "u1"), ValueError, "one per splat"),
+        (np.uint8(3), ValueError, "one per splat"),
+        ([255, 0, 0], TypeError, "uint8, or floats"),
+        ((True, False, False), TypeError, "uint8, or floats"),
+        (["red", "green", "blue"], TypeError, "uint8, or floats"),
+        ((0.0, 1.5, 0.0), ValueError, "from 0 to 1"),
+        ((0.0, -0.1, 0.0), ValueError, "from 0 to 1"),
+        ((0.0, np.nan, 0.0), ValueError, "from 0 to 1"),
+        ((0.0, np.inf, 0.0), ValueError, "from 0 to 1"),
+    ],
+)
+def test_bad_colors_are_refused_and_the_frame_is_kept(colors, error, message):
+    store = GaussianSplatMemoryStore(bounds=BOUNDS)
+    store.write(CENTER)
+    with pytest.raises(error, match=message):
+        store.write(np.repeat(CENTER, 2, axis=0), colors=colors)
+    assert store.n_splats == 1
+    assert store.frame == 1
+
+
+def test_colors_reach_the_gpu_and_change_nothing_drawn(monkeypatch):
+    scene = GaussianSplatMemoryScene()
+    uploaded = []
+    write = SplatNode.write_instances
+
+    def record(self, instances, *args, **kwargs):
+        uploaded.append(instances["color"].copy())
+        write(self, instances, *args, **kwargs)
+
+    monkeypatch.setattr(SplatNode, "write_instances", record)
+    rng = np.random.default_rng(0)
+    positions = rng.uniform(5, 15, (50, 3))
+    scene.store.write(positions)
+    white = scene.light()
+    colors = rng.integers(0, 256, (50, 4), np.uint8)
+    scene.store.write(positions, colors=colors)
+    np.testing.assert_array_equal(scene.light(), white)
+    assert (uploaded[0] == 255).all()
+    np.testing.assert_array_equal(uploaded[-1], colors)
 
 
 def test_bad_writes_are_refused():

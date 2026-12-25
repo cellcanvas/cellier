@@ -1638,7 +1638,10 @@ class GaussianSplatPickInfo(NamedTuple):
     sigma : tuple[float, ...]
         Its standard deviation on each of them, data units.
     mass_share : float
-        Its share of the mass of all rows at the pixel, 0 to 1.
+        Its share of the mass of all rows at the pixel, 0 to 1.  With
+        ``color_mode="vertex"`` each row's mass is multiplied by its alpha,
+        and with ``transparency_mode="weighted_blend"`` by the weight of its
+        depth.
     n_rows : int
         Rows that light the pixel.
     first_row, row_count : int

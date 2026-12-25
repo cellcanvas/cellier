@@ -47,6 +47,18 @@ def pytest_report_header(config):
     return f"coverage core: {dict(cov.sys_info()).get('core')}"
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _float_blending():
+    """Ask for the GPU feature that splat colours use, as a controller does.
+
+    Many tests make the shared device without a controller.  The feature
+    cannot be added afterwards, and the tests of it would be skipped.
+    """
+    from cellier.render._float_blend import request_feature
+
+    request_feature()
+
+
 def pytest_runtest_setup(item):
     """Tag each test with the pytest-xdist worker that ran it.
 

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
@@ -25,8 +26,15 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from cellier.data.gaussian_splat._color import (
+    LINEAR_OF_BYTE,
+    bytes_of_floats,
+    bytes_of_linear,
+)
 from cellier.data.gaussian_splat._declaration import (
+    RESERVED_COLUMNS,
     ChannelColumn,
+    ColorColumns,
     DownsampledAxis,
     GaussianSplatDeclaration,
     SlicedAxis,
@@ -44,6 +52,7 @@ from cellier.data.gaussian_splat._multiscale_memory_store import (
     MultiscaleGaussianSplatMemoryStore,
 )
 from cellier.data.gaussian_splat._parquet_store import (
+    FOOTER_VERSION,
     METADATA_KEY,
     GaussianSplatParquetStore,
 )
@@ -60,6 +69,10 @@ _BASE_BITS: int = 36
 #: Base cells from 0 a position may be, so that its cell is an exact integer.
 _FARTHEST_CELL: float = 2.0**40
 
+#: Names of the files a build writes, in its folder and in its buckets'.
+_LEVEL_FILE = re.compile(r"level_\d+\.parquet")
+_BUCKET_FILE = re.compile(r"\d+\.arrow")
+
 #: Open files kept free for everything that is not a bucket.
 _SPARE_FILES: int = 64
 
@@ -70,6 +83,7 @@ def build_levels(
     *,
     axes: Sequence[SlicedAxis | DownsampledAxis],
     channel: ChannelColumn | None,
+    color: ColorColumns | None = None,
     attributes: Sequence[str] = (),
     drop: Sequence[str] = (),
     block_size: int = 128,
@@ -94,11 +108,15 @@ def build_levels(
     out : str, Path or None
         The folder to write, one Parquet file per level.  ``None`` builds in
         RAM.  It is written as ``<out>.partial`` and renamed when it is
-        complete; what an interrupted build left there is replaced.
+        complete; what an interrupted build left there is replaced.  Neither
+        folder is touched when it holds anything a build does not write.
     axes : sequence of SlicedAxis or DownsampledAxis
         The data axes, in data-axis order.
     channel : ChannelColumn or None
         The channel column; ``None`` for one channel.
+    color : ColorColumns or None
+        The columns of a colour per localization, kept in every level.
+        ``None`` (default) for no colours.
     attributes : sequence of str
         Columns kept in level 0, read by picks only.
     drop : sequence of str
@@ -112,7 +130,8 @@ def build_levels(
         Rows sorted at a time, with about 500 bytes of RAM each.  Default
         4,000,000.  Not used in RAM.
     overwrite : bool
-        Replace *out* when it exists.  Default False: refuse.
+        Replace *out* when it exists.  Default False: refuse.  Only an empty
+        folder, or one of level files alone, is replaced.
     name : str, optional
         The store's name.
 
@@ -129,6 +148,7 @@ def build_levels(
     declared = GaussianSplatDeclaration(
         axes=tuple(axes),
         channel=channel,
+        color=color,
         attributes=tuple(attributes),
         drop=tuple(drop),
         block_size=block_size,
@@ -157,10 +177,14 @@ def build_levels(
     out = Path(out)
     if out.exists() and not overwrite:
         raise FileExistsError(f"{out} exists.  Pass overwrite=True to replace it.")
+    work = out.with_name(out.name + ".partial")
+    # Before the work, so that a refusal comes at once.
+    _check_replaceable(out)
+    _check_replaceable(work, partial=True)
     build.count()
     build.check_buckets(bucket_rows)
-    work = out.with_name(out.name + ".partial")
     if work.exists():
+        _check_replaceable(work, partial=True)
         shutil.rmtree(work)
     work.mkdir(parents=True)
     build.partition(bucket_rows, work / "buckets")
@@ -177,9 +201,48 @@ def build_levels(
         raise
     shutil.rmtree(work / "buckets", ignore_errors=True)
     if out.exists():
+        # Again: a build takes long enough for a file to be put there.
+        _check_replaceable(out)
         shutil.rmtree(out)
     os.replace(work, out)
     return GaussianSplatParquetStore(path=str(out), **extra)
+
+
+def _check_replaceable(folder: Path, *, partial: bool = False) -> None:
+    """Refuse to replace what a build did not write.
+
+    Parameters
+    ----------
+    folder : Path
+        What is about to be removed; it need not exist.
+    partial : bool
+        Whether it is a build's working folder, which has buckets too.
+    """
+    if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+        raise FileExistsError(f"{folder} is not a folder; it is not replaced.")
+    if not folder.exists():
+        return
+    others = []
+    for path in folder.iterdir():
+        plain = path.is_file() and not path.is_symlink()
+        if plain and (_LEVEL_FILE.fullmatch(path.name) or path.name == ".DS_Store"):
+            continue
+        if partial and path.name == "buckets" and path.is_dir():
+            others += [
+                f"buckets/{p.name}"
+                for p in path.iterdir()
+                if not (p.is_file() and _BUCKET_FILE.fullmatch(p.name))
+            ]
+            continue
+        others.append(path.name)
+    if others:
+        others.sort()
+        more = f" and {len(others) - 3} more" if len(others) > 3 else ""
+        raise FileExistsError(
+            f"{folder} holds files that build_levels does not write "
+            f"({', '.join(others[:3])}{more}), so it is not replaced.  Move them, or "
+            "write to another folder."
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -248,6 +311,14 @@ class Source:
                 (pa.types.is_integer,),
                 "an integer",
             )
+        if declared.color is not None:
+            for name, column in declared.color.columns.items():
+                check(
+                    column,
+                    f"the {name} of the colour",
+                    (pa.types.is_uint8, pa.types.is_floating),
+                    "uint8, or floating point from 0 to 1",
+                )
 
     def batches(self) -> Iterator[pa.Table]:
         """The rows, as tables of at most about a million."""
@@ -286,6 +357,35 @@ class Source:
             else np.full(table.num_rows, a.sigma, np.float32)
             for a in self._declared.downsampled
         ]
+
+    def colors(self, table: pa.Table) -> tuple[np.ndarray, np.ndarray] | None:
+        """The colours as they are stored, and which rows have a proper one.
+
+        ``(n, 4)`` ``uint8`` sRGB and ``(n,)`` bool, or ``None`` when no
+        colour is declared.
+        """
+        declared = self._declared.color
+        if declared is None:
+            return None
+        out = np.full((table.num_rows, 4), 255, np.uint8)
+        proper = np.ones(table.num_rows, bool)
+        for name, source in declared.columns.items():
+            column = table.column(source)
+            k = RESERVED_COLUMNS.index(name)
+            whole = pa.types.is_uint8(column.type)
+            if not whole and not pa.types.is_floating(column.type):
+                raise ValueError(
+                    f"column '{source}' is {column.type} in one batch of the source."
+                )
+            if whole and column.null_count == 0:
+                out[:, k] = _numbers(column)
+                continue
+            # A null is NaN here, which is in no range.
+            value = _numbers(column).astype(np.float64) / (255.0 if whole else 1.0)
+            ok = (value >= 0) & (value <= 1)
+            proper &= ok
+            out[:, k] = bytes_of_floats(np.where(ok, value, 0))
+        return out, proper
 
     def channel(self, table: pa.Table) -> np.ndarray:
         """The channel of each row; -1 where there is none."""
@@ -385,7 +485,7 @@ class _ParquetSink:
             self._path,
             schema,
             compression="zstd",
-            use_dictionary=list(declared.key_columns),
+            use_dictionary=[*declared.key_columns, *declared.color_columns],
             use_byte_stream_split=split,
             write_statistics=[
                 *declared.position_columns,
@@ -430,7 +530,7 @@ class _Build:
     def count(self) -> None:
         """Check every row and count the rows of each (group, base cell)."""
         declared = self.declared
-        bad = dict.fromkeys(("position", "sigma", "channel", "step"), 0)
+        bad = dict.fromkeys(("position", "sigma", "channel", "step", "color"), 0)
         boxes: dict[tuple, int] = {}
         self.n = 0
         for table in self.source.batches():
@@ -448,12 +548,15 @@ class _Build:
             ok_step = np.ones(len(pos), bool)
             for step in steps:
                 ok_step &= step >= 0
-            ok = ok_pos & ok_sigma & ok_step & (channel >= 0)
+            colors = self.source.colors(table)
+            ok_color = np.ones(len(pos), bool) if colors is None else colors[1]
+            ok = ok_pos & ok_sigma & ok_step & ok_color & (channel >= 0)
             if not ok.all():
                 bad["position"] += int((~ok_pos).sum())
                 bad["sigma"] += int((~ok_sigma).sum())
                 bad["channel"] += int((channel < 0).sum())
                 bad["step"] += int((~ok_step).sum())
+                bad["color"] += int((~ok_color).sum())
                 continue
             if any(bad.values()):
                 continue
@@ -471,6 +574,7 @@ class _Build:
                 "sigma": "a sigma that is not finite or not above 0",
                 "channel": f"a channel outside 0 to {declared.n_channels - 1}",
                 "step": "a value on a sliced axis that fits no step",
+                "color": "a colour that is missing or outside 0 to 1",
             }
             raise ValueError(
                 "; ".join(f"{n:,} row(s) with {what[k]}" for k, n in bad.items() if n)
@@ -661,6 +765,9 @@ class _Build:
             "first_row": np.arange(done, done + n),
             "row_count": np.ones(n, np.int64),
         }
+        if (colors := self.source.colors(table)) is not None:
+            alpha = colors[0][:, 3:] / 255.0
+            rows["light"] = np.hstack([LINEAR_OF_BYTE[colors[0][:, :3]] * alpha, alpha])
         return table, rows
 
     def _merged(self, rows: dict, level: int) -> dict:
@@ -681,7 +788,7 @@ class _Build:
             moment = w * (rel[:, i] * rel[:, j] + rows["cov"][:, k])
             cov[:, k] = np.add.reduceat(moment, starts) / total
             cov[:, k] -= mean[:, i] * mean[:, j]
-        return {
+        merged = {
             "rel": inside * size + np.clip(mean, 0, size),
             "base": rows["base"][starts],
             "box": rows["box"][starts],
@@ -693,6 +800,12 @@ class _Build:
             "row_count": np.add.reduceat(rows["row_count"], starts),
             "level": level,
         }
+        if "light" in rows:
+            # Linear colour times alpha, and alpha: means of these are the
+            # mean colour weighted by alpha, and the mean alpha.
+            light = np.add.reduceat(rows["light"] * w[:, None], starts)
+            merged["light"] = light / total[:, None]
+        return merged
 
     def _bricks(self, rows: dict, level: int) -> list[np.ndarray]:
         group = self.boxes[rows["box"]] >> _BASE_BITS
@@ -718,6 +831,8 @@ class _Build:
             zip(declared.position_columns, self.source.positions(table), strict=True)
         )
         columns |= zip(declared.sigma_columns, self.source.sigmas(table), strict=True)
+        if (colors := self.source.colors(table)) is not None:
+            columns |= zip(declared.color_columns, colors[0].T, strict=True)
         columns |= self._key_columns(rows)
         for name in declared.attributes:
             columns[name] = table.column(name)
@@ -732,6 +847,12 @@ class _Build:
         columns["weight"] = rows["weight"].astype(np.float32)
         for k, name in enumerate(declared.covariance_columns):
             columns[name] = rows["cov"][:, k].astype(np.float32)
+        if "light" in rows:
+            alpha = rows["light"][:, 3:]
+            # All of it transparent: black.
+            color = bytes_of_linear(rows["light"][:, :3] / np.where(alpha, alpha, 1))
+            color = np.hstack([color, bytes_of_floats(alpha)])
+            columns |= zip(declared.color_columns, color.T, strict=True)
         columns |= self._key_columns(rows)
         columns["first_row"] = rows["first_row"]
         columns["row_count"] = rows["row_count"].astype(np.int32)
@@ -774,7 +895,7 @@ class _Build:
     def entry(self, level: int) -> dict:
         """The footer entry of *level*."""
         return {
-            "version": 1,
+            "version": FOOTER_VERSION,
             "level": level,
             "n_levels": self.n_levels,
             "origin": (self.low * self.base).tolist(),

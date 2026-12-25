@@ -363,6 +363,23 @@ def test_force_level(planner, index, force):
     assert set(painted[shown].tolist()) == {min(force, index.n_levels) - 1}
 
 
+def test_force_level_is_not_made_coarser_by_max_rows(planner, index):
+    for focal in (400.0, None):
+        view = _view(index, focal=focal)
+        plan = _plan(planner, view, force_level=1, max_rows=1)
+        painted = index.paint(plan.coarse, plan.target)
+        assert set(painted[plan.shown[index.cell_series]].tolist()) == {0}
+        assert plan.n_truncated_target == 0
+
+
+def test_force_level_is_still_cut_by_the_pool(planner, index):
+    n = len(_plan(planner, _view(index), force_level=1).keys)
+    pages = {"pool_pages": n // 2, "budget_pages": n // 2}
+    plan = _plan(planner, _view(index), force_level=1, max_rows=1, **pages)
+    assert plan.target_cut_by_pool
+    assert len(plan.keys) <= n // 2
+
+
 # ---------------------------------------------------------------------------
 # While loading
 # ---------------------------------------------------------------------------

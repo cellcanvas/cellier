@@ -9,6 +9,7 @@ from cellier.data.gaussian_splat._build import build_levels
 from cellier.data.gaussian_splat._contrast import estimate_contrast_limits
 from cellier.data.gaussian_splat._declaration import (
     ChannelColumn,
+    ColorColumns,
     DownsampledAxis,
     GaussianSplatDeclaration,
     SlicedAxis,
@@ -35,6 +36,7 @@ __all__ = [
     "SPLAT_INSTANCE_DTYPE",
     "BaseMultiscaleGaussianSplatStore",
     "ChannelColumn",
+    "ColorColumns",
     "DownsampledAxis",
     "GaussianSplatBrickTable",
     "GaussianSplatDeclaration",

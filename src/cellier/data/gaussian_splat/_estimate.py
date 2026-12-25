@@ -9,6 +9,7 @@ import numpy as np
 from cellier.data.gaussian_splat._build import Source, _Build
 from cellier.data.gaussian_splat._declaration import (
     ChannelColumn,
+    ColorColumns,
     DownsampledAxis,
     GaussianSplatDeclaration,
     SlicedAxis,
@@ -78,6 +79,7 @@ def estimate_levels(
     *,
     axes: Sequence[SlicedAxis | DownsampledAxis],
     channel: ChannelColumn | None,
+    color: ColorColumns | None = None,
     attributes: Sequence[str] = (),
     drop: Sequence[str] = (),
     first_cell_factors: Sequence[float] = (0.5, 1.0, 2.0),
@@ -93,7 +95,7 @@ def estimate_levels(
 
     Parameters
     ----------
-    source, axes, channel, attributes, drop
+    source, axes, channel, color, attributes, drop
         As `build_levels`.
     first_cell_factors : sequence of float
         Multiples of the axes' ``first_cell`` to try.
@@ -128,6 +130,7 @@ def estimate_levels(
             declared = GaussianSplatDeclaration(
                 axes=scaled,
                 channel=channel,
+                color=color,
                 attributes=tuple(attributes),
                 drop=tuple(drop),
                 block_size=size,

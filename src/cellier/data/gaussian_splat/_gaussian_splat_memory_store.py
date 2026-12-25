@@ -9,10 +9,12 @@ from pydantic import PrivateAttr, field_validator
 
 from cellier.data._base_data_store import BaseDataStore
 from cellier.data._dataset_info import DatasetInfo, RowSection, format_bytes
+from cellier.data.gaussian_splat._color import pack_colors
 
 #: One splat, as the splat shaders read it: position, weight, the six numbers
 #: of the covariance (``cov_a`` holds 00, 01, 02, 11 and ``cov_b`` 12, 22),
-#: an unused colour and the channel number.  Positions and covariances are in
+#: the splat's own colour (sRGB, red, green, blue, alpha) and the channel
+#: number.  Positions and covariances are in
 #: data coordinates, data axis order; a 2D store leaves the third zero.  The
 #: same layout as ``cellier.render._splats.INSTANCE_DTYPE``, stated here so
 #: that the data layer does not import the renderer.
@@ -158,6 +160,9 @@ class GaussianSplatMemoryStore(BaseDataStore):
         instances : np.ndarray
             One-dimensional, of `SPLAT_INSTANCE_DTYPE`.  A splat with weight
             0 or less, or a channel the visual does not draw, costs no fill.
+            ``color`` is the splat's own sRGB colour and alpha.  An array
+            that starts as ``np.zeros`` has alpha 0, which is transparent:
+            fill ``color`` with 255 for opaque white.
 
         Raises
         ------
@@ -185,6 +190,7 @@ class GaussianSplatMemoryStore(BaseDataStore):
         sigma: Any = None,
         covariance: Any = None,
         channel: Any = 0,
+        colors: Any = None,
     ) -> None:
         """Replace the splats from columns.
 
@@ -202,12 +208,19 @@ class GaussianSplatMemoryStore(BaseDataStore):
             ``(n, ndim, ndim)`` symmetric, data units squared.
         channel : int or array-like
             The channel number of every splat, or ``(n,)``.  Default 0.
+        colors : array-like or None
+            The splats' own sRGB colours: one, ``(3,)`` or ``(4,)``, or one
+            per splat, ``(n, 3)`` or ``(n, 4)``.  ``uint8`` (copied as is, the
+            fastest) or floats from 0 to 1; three numbers are opaque.
+            ``None`` is opaque white.
 
         Raises
         ------
         ValueError
-            If the shapes do not fit, or both ``sigma`` and ``covariance``
-            are given.
+            If the shapes do not fit, if both ``sigma`` and ``covariance``
+            are given, or if a colour is out of range.
+        TypeError
+            If ``colors`` is neither ``uint8`` nor floating point.
         """
         positions = np.asarray(positions, np.float32)
         ndim = self.ndim
@@ -237,7 +250,7 @@ class GaussianSplatMemoryStore(BaseDataStore):
             for field, slot, row, column in _COVARIANCE_SLOTS:
                 if row == column and row < ndim:
                     instances[field][:, slot] = variance
-        instances["color"] = 255
+        instances["color"] = 255 if colors is None else pack_colors(colors, n)
         self.write_instances(instances)
 
 

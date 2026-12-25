@@ -161,6 +161,7 @@ from cellier.logging import (
 )
 from cellier.render._capture import capture_scene
 from cellier.render._config import RenderManagerConfig
+from cellier.render._float_blend import request_feature
 from cellier.render._render_planes import SLAB_OPS, SlabSettings
 from cellier.render._scene_config import VisualRenderConfig
 from cellier.render._spaces import (
@@ -185,6 +186,8 @@ from cellier.render.visuals._gaussian_splat import (
     GFXMultiscaleGaussianSplatVisual,
     check_channel_numbers,
     check_clip_count,
+    check_color_mode,
+    check_extra_sigma,
     check_highlight,
 )
 from cellier.render.visuals._gaussian_splat_memory import GFXGaussianSplatMemoryVisual
@@ -370,6 +373,8 @@ _RESLICE_FIELDS: frozenset[str] = frozenset(
         # A MaskedImage's.
         "value_force_level",
         "target_bricks",
+        # Multiscale Gaussian splats'.
+        "depth_projection",
     }
 )
 
@@ -1316,6 +1321,8 @@ class CellierController:
         # for the anywidget gui (notebook canvases have no Qt parent).
         self._gui = gui
         self._widget_parent = widget_parent
+        # Before the first visual or canvas makes the GPU device.
+        request_feature()
         self._model = ViewerModel(data=DataManager())
         self._render_manager = RenderManager(config=render_config)
         # Keep model.render_config pointing at the same object so runtime
@@ -4051,9 +4058,15 @@ class CellierController:
         )
         n_slots = sum(c.visible for c in visual_model.channels.values())
         n_slots += visual_model.highlight is not None
+        appearance = visual_model.appearance
+        # A 2D view has no depth, so nothing covers anything there.
+        in_3d = len(displayed_axes) == 3
+        modes = appearance.color_mode, appearance.transparency_mode if in_3d else "add"
         for canvas_id in self.get_canvas_ids(scene_id):
             blender = self.get_canvas_view(canvas_id)._renderer._blender
-            if blender.size and (refusal := canvas_refusal(blender.size, n_slots)):
+            if not blender.size:
+                continue
+            if refusal := canvas_refusal(blender.size, n_slots, *modes):
                 raise ValueError(refusal)
         gfx_visual = GFXMultiscaleGaussianSplatVisual(
             visual_model=visual_model,
@@ -4084,9 +4097,15 @@ class CellierController:
             scene_id, {"3d"} if len(displayed_axes) == 3 else {"2d"}
         )
         n_slots = sum(c.visible for c in visual_model.channels.values())
+        appearance = visual_model.appearance
+        # A 2D view has no depth, so nothing covers anything there.
+        in_3d = len(displayed_axes) == 3
+        modes = appearance.color_mode, appearance.transparency_mode if in_3d else "add"
         for canvas_id in self.get_canvas_ids(scene_id):
             blender = self.get_canvas_view(canvas_id)._renderer._blender
-            if blender.size and (refusal := canvas_refusal(blender.size, n_slots)):
+            if not blender.size:
+                continue
+            if refusal := canvas_refusal(blender.size, n_slots, *modes):
                 raise ValueError(refusal)
         gfx_visual = GFXGaussianSplatMemoryVisual(
             visual_model=visual_model,
@@ -8270,7 +8289,10 @@ class CellierController:
         visual: BaseVisual,
     ) -> None:
         """Subscribe to all field changes on a visual's appearance model."""
-        handler = self._make_appearance_handler(visual.id)
+        check = None
+        if isinstance(visual, (GaussianSplatVisual, MultiscaleGaussianSplatVisual)):
+            check = self._make_splat_appearance_check(visual)
+        handler = self._make_appearance_handler(visual.id, check)
         visual.appearance.events.connect(handler)
         self._visual_psygnal_handlers.setdefault(visual.id, []).append(
             (visual.appearance.events, handler)
@@ -9095,18 +9117,61 @@ class CellierController:
 
         return _on_pick_write
 
-    def _make_appearance_handler(self, visual_id: UUID) -> Callable:
+    def _make_splat_appearance_check(
+        self, visual: GaussianSplatVisual | MultiscaleGaussianSplatVisual
+    ) -> Callable[[str, Any], None]:
+        """Return a check of a splat visual's appearance changes.
+
+        What the store cannot serve is put back, and the error raised: an
+        ``extra_sigma`` that has not one number per axis, and colours per
+        splat from a multiscale store without colours.
+        """
+        store = self._model.data.stores[UUID(visual.data_store_id)]
+        appearance = visual.appearance
+
+        def _sigma(value: Any) -> None:
+            if isinstance(visual, GaussianSplatVisual):
+                check_extra_sigma(value, store.ndim, "axes")
+            else:
+                check_extra_sigma(value, len(store.downsampled_axes))
+
+        def _color(value: Any) -> None:
+            if isinstance(visual, MultiscaleGaussianSplatVisual):
+                check_color_mode(value, store)
+
+        checks = {"extra_sigma": _sigma, "color_mode": _color}
+        good = {name: getattr(appearance, name) for name in checks}
+
+        def _check(field_name: str, new_value: Any) -> None:
+            if field_name not in checks:
+                return
+            try:
+                checks[field_name](new_value)
+            except ValueError:
+                with getattr(appearance.events, field_name).blocked():
+                    setattr(appearance, field_name, good[field_name])
+                raise
+            good[field_name] = new_value
+
+        return _check
+
+    def _make_appearance_handler(
+        self, visual_id: UUID, check: Callable[[str, Any], None] | None = None
+    ) -> Callable:
         """Return a psygnal catch-all handler for any visual's appearance model.
 
         Routes field changes to one of two bus events: ``visible`` field changes
         become ``VisualVisibilityChangedEvent``; all other fields become
         ``AppearanceChangedEvent`` with ``requires_reslice=True`` for fields in
-        ``_RESLICE_FIELDS`` (``settled_lod_bias``, ``force_level``, ``frustum_cull``).
+        ``_RESLICE_FIELDS``.  *check*, called first with the field and its new
+        value, raises for a value to refuse, after putting the old one back.
         """
 
         def _on_appearance_psygnal(info: EmissionInfo) -> None:
             field_name: str = info.signal.name
             new_value = info.args[0]
+            if check is not None:
+                check(field_name, new_value)
             resolved_source_id = _source_id_override.get() or self._id
             _SOURCE_ID_LOGGER.debug(
                 "bridge  handler=_on_appearance_psygnal  visual=%s  field=%s"
@@ -9156,7 +9221,7 @@ class CellierController:
                     self._on_projection_changed(visual_id)
 
             # An appearance change repaints the same data, so it triggers no
-            # reslice (only the three _RESLICE_FIELDS do) and nothing else in
+            # reslice (only the _RESLICE_FIELDS do) and nothing else in
             # the pipeline asks for a frame.  Measured in a headless harness,
             # every appearance write requested zero draws.
             #

@@ -27,6 +27,9 @@ from cellier.data.gaussian_splat._requests import GaussianSplatBrickTable
 #: The footer entry holding the declaration, as JSON.
 METADATA_KEY: bytes = b"cellier"
 
+#: The version of that entry which this release writes, and reads.
+FOOTER_VERSION: int = 1
+
 
 def is_remote(path: str) -> bool:
     """Whether *path* is a URL that ``fsspec`` opens, not a local file."""
@@ -78,6 +81,8 @@ class _LevelFile:
                 self.meta = pq.read_metadata(f)
         schema = self.meta.schema
         self.names = [schema.column(i).name for i in range(self.meta.num_columns)]
+        #: The type of each column.
+        self.types = {f.name: f.type for f in schema.to_arrow_schema()}
         self._local = threading.local()
 
     def __deepcopy__(self, memo: dict) -> _LevelFile:
@@ -158,6 +163,7 @@ class GaussianSplatParquetStore(BaseMultiscaleGaussianSplatStore):
     path : str
         The folder of ``level_<k>.parquet`` files, or the path of one such
         file for a store of one level.  A local path or an ``fsspec`` URL.
+        A folder without all the levels it was built with is refused.
     declaration : GaussianSplatDeclaration, optional
         Read from the footers.  Needed only for files written without the
         ``cellier`` entry.
@@ -237,6 +243,7 @@ class GaussianSplatParquetStore(BaseMultiscaleGaussianSplatStore):
         fs, paths = self._level_paths()
         self._files = [_LevelFile(p, fs) for p in paths]
         entries = [f.entry() for f in self._files]
+        self._check_entries(paths, entries)
         if self.declaration is None or self.origin is None:
             if entries[0] is None:
                 raise ValueError(
@@ -249,11 +256,6 @@ class GaussianSplatParquetStore(BaseMultiscaleGaussianSplatStore):
                 )
             if self.origin is None:
                 self.origin = tuple(entries[0]["origin"])
-        for level, (path, entry) in enumerate(zip(paths, entries, strict=True)):
-            if entry is not None and entry["level"] != level:
-                raise ValueError(
-                    f"{path} says it is level {entry['level']}; expected {level}."
-                )
         declared = self.declaration
         if len(self._files) > declared.max_levels:
             raise ValueError(
@@ -282,6 +284,42 @@ class GaussianSplatParquetStore(BaseMultiscaleGaussianSplatStore):
         for level, table in enumerate(self._tables):
             check_brick_table(table, level, self._grid.shape, paths[level])
 
+    def _check_entries(self, paths: list[str], entries: list[dict | None]) -> None:
+        """Refuse files of another version, and a set that is not whole.
+
+        A file without the entry says neither, and is not checked.
+        """
+        for level, (path, entry) in enumerate(zip(paths, entries, strict=True)):
+            if entry is None:
+                continue
+            version = entry.get("version")
+            if version != FOOTER_VERSION:
+                raise ValueError(
+                    f"{path} was written as version {version}; this release of "
+                    f"cellier reads version {FOOTER_VERSION}."
+                )
+            if entry["level"] != level:
+                raise ValueError(
+                    f"{path} says it is level {entry['level']}; expected {level}."
+                )
+        for path, entry in zip(paths, entries, strict=True):
+            built = len(paths) if entry is None else entry["n_levels"]
+            if built == len(paths):
+                continue
+            if str(self.path).endswith(".parquet"):
+                raise ValueError(
+                    f"{path} is one of {built} levels.  Open the folder it is in."
+                )
+            if built < len(paths):
+                raise ValueError(
+                    f"{self.path}: {path} was built with {built} levels, and there "
+                    f"are {len(paths)} files."
+                )
+            raise ValueError(
+                f"{self.path}: level_{len(paths)}.parquet is missing; the files were "
+                f"built with {built} levels."
+            )
+
     def _footer_table(
         self, level: int, low: np.ndarray, base: np.ndarray
     ) -> tuple[GaussianSplatBrickTable, np.ndarray]:
@@ -297,6 +335,12 @@ class GaussianSplatParquetStore(BaseMultiscaleGaussianSplatStore):
         if missing:
             raise ValueError(f"{file.path} has no column {missing}.")
         at = {c: file.names.index(c) for c in wanted}
+        for c in declared.color_columns:
+            if file.types[c] != pa.uint8():
+                raise ValueError(
+                    f"{file.path}: column '{c}' is {file.types[c]}; a stored colour "
+                    f"is uint8."
+                )
         d, n = len(base), file.meta.num_row_groups
         n_key = 1 + len(declared.sliced)
         keys = np.zeros((n, n_key + d), np.int64)

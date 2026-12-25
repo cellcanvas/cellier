@@ -93,7 +93,7 @@ def axes() -> tuple:
     )
 
 
-def store(source=None):
+def store(source=None, **kwargs):
     """`table` in RAM, with its levels."""
     return build_levels(
         table() if source is None else source,
@@ -102,6 +102,7 @@ def store(source=None):
         channel=ChannelColumn("channel", names=("a", "b")),
         attributes=("photons",),
         block_size=16,
+        **kwargs,
     )
 
 

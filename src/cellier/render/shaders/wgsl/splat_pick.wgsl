@@ -1,8 +1,8 @@
 // List the splats that cover one pixel (after splat_vertex.wgsl).
 //
 // Drawn with a 1 x 1 scissor over the pixel.  A fragment appends its splat:
-// instance, mass at the pixel (without the factor for its depth), depth and
-// distance from its mean in sigmas.
+// instance, mass at the pixel (times the weight of its depth, if there is one,
+// but without the view's own factor), depth and distance from its mean in sigmas.
 
 struct Hits {
     count: atomic<u32>,
@@ -32,7 +32,7 @@ fn vs_main(
     var out: Varyings;
     out.position = f.position;
     out.local = f.local;
-    out.amplitude = f.amplitude / max(f.scale, 1e-30);
+    out.amplitude = f.amplitude * f.weight / max(f.scale, 1e-30);
     out.instance = instance;
     return out;
 }

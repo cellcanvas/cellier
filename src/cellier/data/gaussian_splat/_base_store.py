@@ -117,6 +117,11 @@ class BaseMultiscaleGaussianSplatStore(BaseDataStore):
         return ("",) if channel is None else channel.names
 
     @property
+    def has_colors(self) -> bool:
+        """Whether every row has a colour of its own."""
+        return self._declared.color is not None
+
+    @property
     def block_size(self) -> int:
         """Cells along a side of a brick."""
         return self._declared.block_size
@@ -316,6 +321,9 @@ def decode_page(
         weight = np.asarray(columns["weight"], np.float32)
         for k, name in enumerate(declared.covariance_columns):
             covariance[:, k] = columns[name]
+    color = None
+    if declared.color_columns:
+        color = np.column_stack([columns[c] for c in declared.color_columns])
     cells = grid.base_cells(positions)
     starts = run_starts(*(cells[:, a] for a in range(d)))
     return GaussianSplatPage(
@@ -327,6 +335,7 @@ def decode_page(
         covariance=covariance,
         base_cells=cells[starts],
         base_starts=starts,
+        color=color,
     )
 
 

@@ -45,9 +45,9 @@ def _check_color(color: str) -> str:
 class MultiscaleGaussianSplatAppearance(CellierEventedModel):
     """How every channel of a Gaussian splat visual is drawn.
 
-    Splats are light added to the picture, so there is no ``depth_write``,
-    ``depth_compare`` or transparency mode: they are drawn at their place in
-    the scene's order, and hide nothing.
+    Splats are drawn at their place in the scene's order and write no depth, so
+    there is no ``depth_write`` or ``depth_compare``: objects drawn later are
+    not hidden by them.
 
     Parameters
     ----------
@@ -62,6 +62,32 @@ class MultiscaleGaussianSplatAppearance(CellierEventedModel):
         before them.  A volume that writes depth hides the splats behind it:
         set ``depth_write=False`` on it for an overlay.  Default ``True``.
         A 2D view never tests depth.
+    color_mode : {"uniform", "vertex"}
+        Where colour comes from.  ``"uniform"`` (default) is each channel's
+        ``color``.  ``"vertex"`` is each splat's own, from
+        a store built with ``color=ColorColumns(...)``.  A pixel then shows
+        the mean colour of its splats, weighted by what each adds there.  A
+        splat's alpha scales what it adds, and a splat of alpha 0 is not
+        drawn.  The channels' ``contrast_limits``, ``opacity`` and
+        ``visible`` still apply; their ``color``, its alpha included, does
+        not.  A highlight keeps its own colour, and of the alphas inside it
+        only 0 counts.
+    transparency_mode : {"add", "weighted_blend"}
+        ``"add"`` (default) adds the splats' light to the picture: brightness
+        is density.  With ``"weighted_blend"`` they cover what was drawn
+        before them, and near splats cover far ones: nothing is sorted, but
+        the nearer a splat, the more it weighs in the pixel's mean colour.
+        A density at the upper contrast limit then covers 63% of what is
+        behind.  It is softer than true occlusion, shows little with one
+        uniform colour, and works within this visual alone: another splat
+        visual is drawn wholly before or after it.  A highlight can be
+        covered too.  A 2D view, which
+        has no depth, always adds.  On other visuals ``"weighted_blend"``
+        weighs by alpha, not by depth.
+    depth_weight : float
+        With ``"weighted_blend"``, how much more near splats weigh: *e* to
+        this power, from the far end of the data to the near end.  0 to 8,
+        default 4.  About 2 suits thin, see-through data and 8 dense surfaces.
     depth_projection : {"full", "slab"}
         What a 2D view of data with three downsampled axes adds up.
         ``"full"`` (default) is every depth: the slider and thickness of the
@@ -84,13 +110,17 @@ class MultiscaleGaussianSplatAppearance(CellierEventedModel):
         camera's target / distance of the splat).  0 (default) keeps a pixel
         a density at every depth; at most 2.
     camera_motion : {"half_resolution", "coarse", "full"}
-        What a 3D view draws while its camera moves.  ``"half_resolution"``
-        (default) adds up at half the pixels on each axis; ``"coarse"``
-        draws one level coarser; ``"full"`` changes nothing.
+        What a 3D view draws while its camera moves.  ``"coarse"`` (default)
+        draws the coarser levels loaded ahead of the target: two levels
+        coarser, unless ``render_config.loading.intermediate_offsets`` says
+        otherwise.  ``"half_resolution"`` adds up at half the pixels on each
+        axis; ``"full"`` changes nothing.  A 2D view never changes level:
+        there ``"coarse"`` is ``"half_resolution"``.
     settled_lod_bias : float
         Over 1 draws coarser levels, under 1 finer ones.  Default 1.
     force_level : int or None
-        1-based level to draw everywhere.  ``None`` (default) chooses.
+        1-based level to draw everywhere, whatever ``max_rows`` is; only the
+        GPU budget can still make a part coarser.  ``None`` (default) chooses.
     frustum_cull : bool
         Load only what the view holds.  Default ``True``.
     coarsest_while_moving_3d, coarsest_while_moving_2d : bool
@@ -103,12 +133,15 @@ class MultiscaleGaussianSplatAppearance(CellierEventedModel):
     visible: bool = True
     render_order: int = 1
     depth_test: bool = True
+    color_mode: Literal["uniform", "vertex"] = "uniform"
+    transparency_mode: Literal["add", "weighted_blend"] = "add"
+    depth_weight: float = Field(default=4.0, ge=0, le=8)
     depth_projection: Literal["full", "slab"] = "full"
     extra_sigma: tuple[float, ...] | None = None
     floor_px: float = Field(default=0.6, gt=0)
     cutoff: float = Field(default=3.0, gt=0, le=6)
     depth_falloff: float = Field(default=0.0, ge=0, le=2)
-    camera_motion: Literal["half_resolution", "coarse", "full"] = "half_resolution"
+    camera_motion: Literal["half_resolution", "coarse", "full"] = "coarse"
     settled_lod_bias: float = Field(default=1.0, gt=0)
     force_level: int | None = Field(default=None, ge=1)
     frustum_cull: bool = True
@@ -134,6 +167,8 @@ class GaussianSplatChannelAppearance(CellierEventedModel):
         ``estimate_contrast_limits`` gives a place to start.
     color : str
         The channel's colour, e.g. ``"magenta"`` or ``"#00ff66"``.  Required.
+        An alpha, as in ``"#00ff6680"``, multiplies ``opacity``.  Not used
+        with ``color_mode="vertex"``.
     visible : bool
         A hidden channel is not drawn or loaded.  Default ``True``.
     opacity : float
@@ -259,12 +294,15 @@ class MultiscaleGaussianSplatRenderConfig(CellierModel):
         store's rows where that is less.  Default 1 GiB.
     max_rows : int
         Rows to aim for in a view.  The target level is cut or coarsened to
-        meet it.  It bounds the work per row, not the frame time: close up,
-        the cost is the pixels covered.  Default 3,000,000.
+        meet it, unless ``force_level`` is set.  It bounds the work per row,
+        not the frame time: close up, the cost is the pixels covered.
+        Default 3,000,000.
     max_channels : int
         The most channels visible at once.  Default 4.
     loading : ProgressiveLoadingConfig
-        The coarse levels loaded first.
+        The coarse levels loaded first.  By default level 6, then the bricks
+        two levels coarser than the target, which ``camera_motion="coarse"``
+        also draws.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -275,7 +313,7 @@ class MultiscaleGaussianSplatRenderConfig(CellierModel):
     loading: ProgressiveLoadingConfig = Field(
         default_factory=lambda: ProgressiveLoadingConfig(
             backstop_level=6,
-            intermediate_offsets=(1,),
+            intermediate_offsets=(2,),
             intermediate_max_slot_fraction=0.2,
         )
     )

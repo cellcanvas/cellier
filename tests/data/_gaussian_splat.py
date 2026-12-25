@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from cellier.data import ChannelColumn, DownsampledAxis, SlicedAxis
+from cellier.data import ChannelColumn, ColorColumns, DownsampledAxis, SlicedAxis
 from cellier.transform import Axis
 
 
@@ -36,6 +36,17 @@ def table(n: int = 5_000, seed: int = 0, dtype="f8") -> dict[str, np.ndarray]:
         "round": rng.integers(0, 3, n),
         "photons": rng.uniform(100, 1000, n).astype("f4"),
     }
+
+
+COLOR = ColorColumns(red="r", green="g", blue="b", alpha="a")
+
+
+def colored(n: int = 5_000, **kwargs) -> dict[str, np.ndarray]:
+    """`table` with a colour per row, of `COLOR`; a tenth are transparent."""
+    rng = np.random.default_rng(1)
+    colors = rng.integers(0, 256, (n, 4), np.uint8)
+    colors[rng.random(n) < 0.1, 3] = 0
+    return table(n, **kwargs) | dict(zip("rgba", colors.T, strict=True))
 
 
 def declaration(**kwargs) -> dict:
