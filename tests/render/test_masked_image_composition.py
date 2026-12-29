@@ -428,3 +428,54 @@ def test_a_2d_view_slicing_two_space_axes_is_refused():
         assert "slices 2 space axes" in status.reason
     finally:
         viewer.controller.close()
+
+
+# -- a world axis neither store has ---------------------------------------------
+
+
+def _frame(viewer) -> np.ndarray:
+    """Draw the scene with its own camera, background off."""
+    import pygfx as gfx
+    from rendercanvas.offscreen import RenderCanvas
+
+    from tests.render._affine import canvas_view
+
+    viewer.controller.update_background_field(viewer.scene.id, "visible", False)
+    view = canvas_view(viewer)
+    scene = view._get_scene_fn(viewer.scene.id)
+    canvas = RenderCanvas(size=(128, 128), pixel_ratio=1)
+    renderer = gfx.WgpuRenderer(canvas)
+    renderer.pixel_scale = 1
+    renderer.ppaa = "none"
+    canvas.request_draw(lambda: renderer.render(scene, view.camera))
+    return np.asarray(canvas.draw())
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("dim", ["3d", "2d"])
+def test_moving_a_world_axis_neither_store_has_keeps_the_picture(tmp_path, kind, dim):
+    """World ``tzyx``, both stores ``zyx``: moving ``t`` changes nothing.
+
+    The value side's world transform is rebuilt from a matrix; it used to
+    drop the mask's broadcast ``t``, so ``t = 1`` pulled back to an empty
+    region and planning raised.  Like a plain image, the visual keeps
+    showing its one slice.
+    """
+    mask_data, value_data = random_pair()
+    viewer = new_viewer(dim, time=True)
+    try:
+        mask = store(kind, tmp_path, "mask", mask_data)
+        value = store(kind, tmp_path, "value", value_data)
+        model = _add(viewer, mask, value)
+        load(viewer, slice_z=11.0 if dim == "2d" else None)
+        visual = gfx_visual(viewer, model.id)
+        before = _frame(viewer)
+        assert np.any(before[..., 3] > 0), "nothing drawn: the test is blind"
+        viewer.controller.update_slice_indices(viewer.scene.id, {0: 1.0})
+        load(viewer)
+        assert not visual._slice_empty
+        assert not visual.value_side._slice_empty
+        assert viewer.controller.draw_status(model.id).drawable
+        np.testing.assert_array_equal(_frame(viewer), before)
+    finally:
+        viewer.controller.close()

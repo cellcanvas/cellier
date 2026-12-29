@@ -8,8 +8,10 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from pygfx.renderers.wgpu.engine.shared import get_shared
 
-from cellier.data import build_levels, estimate_contrast_limits
+from cellier.data import ColorColumns, build_levels, estimate_contrast_limits
+from cellier.data.gaussian_splat._grid import PAGE_ROWS
 from cellier.events import (
     ChannelAppearanceChangedEvent,
     GaussianSplatContrastFitUpdateEvent,
@@ -17,13 +19,14 @@ from cellier.events import (
     GaussianSplatPickEvent,
 )
 from cellier.render._splat_pick import rows_at
+from cellier.render._splats import INSTANCE_DTYPE
 from cellier.visuals import (
     GaussianSplatBox,
     GaussianSplatChannelAppearance,
     GaussianSplatHighlight,
-    GaussianSplatRenderConfig,
     GaussianSplatSphere,
-    GaussianSplatVisual,
+    MultiscaleGaussianSplatRenderConfig,
+    MultiscaleGaussianSplatVisual,
 )
 from tests.render import _gaussian_splat_scene as scenes
 from tests.render._gaussian_splat_scene import GaussianSplatScene, clipping_plane
@@ -64,6 +67,44 @@ def test_the_picture_matches_the_stored_float64_render(name):
     image = np.asarray(expected["image"]).reshape(2, scenes.SIZE[1], scenes.SIZE[0])
     # The rasterizer snaps a quad's corners to a fraction of a pixel.
     np.testing.assert_allclose(scene.accumulation(), image, atol=3e-3 * image.max())
+
+
+@pytest.mark.parametrize("level", [0, 2])
+def test_colours_reach_the_gpu_and_change_nothing_drawn(level):
+    source = scenes.table()
+    colors = np.random.default_rng(0).integers(0, 256, (len(source["x"]), 4), np.uint8)
+    names = ("red", "green", "blue", "alpha")
+    colored = scenes.store(
+        source | dict(zip(names, colors.T, strict=True)),
+        color=ColorColumns(**{name: name for name in names}),
+    )
+    frames = []
+    for data in (scenes.store(source), colored):
+        scene = GaussianSplatScene(YX, data, appearance={"force_level": level + 1})
+        frames.append((scene.draw(), scene.accumulation()))
+        pool = scene.gfx.pool
+        raw = get_shared().device.queue.read_buffer(pool.buffer)
+        instances = np.frombuffer(raw, INSTANCE_DTYPE).reshape(-1, PAGE_ROWS)
+        n_pages = 0
+        for slot in np.flatnonzero(pool.slot_key >= 0):
+            k, brick, page = (
+                int(v[0]) for v in pool.index.unpack(pool.slot_key[[slot]])
+            )
+            assert page == 0
+            if k != level:
+                continue
+            table = data.bricks(k)
+            run = slice(table.starts[brick], table.starts[brick] + table.counts[brick])
+            got = instances[slot][: table.counts[brick]]["color"]
+            want = np.full_like(got, 255)
+            if data is colored:
+                columns = data.levels[k].columns
+                want = np.column_stack([columns[name][run] for name in names])
+            np.testing.assert_array_equal(got, want)
+            n_pages += 1
+        assert n_pages
+    for a, b in zip(*frames, strict=True):
+        np.testing.assert_array_equal(a, b)
 
 
 def test_a_full_projection_ignores_the_depth_slider():
@@ -206,7 +247,7 @@ def test_replaced_channels_are_drawn_and_heard():
 
 def test_more_visible_channels_than_asked_for_are_refused():
     channels = {0: _channel(), 1: _channel(visible=False)}
-    config = GaussianSplatRenderConfig(max_channels=1)
+    config = MultiscaleGaussianSplatRenderConfig(max_channels=1)
     with pytest.raises(ValueError, match="max_channels is 1"):
         GaussianSplatScene(
             YX, channels={0: _channel(), 1: _channel()}, render_config=config
@@ -226,6 +267,35 @@ def test_unknown_channels_are_refused_and_put_back():
     with pytest.raises(Exception, match=r"\[7\]"):
         scene.visual.channels = {7: _channel()}
     assert set(scene.visual.channels) == {0, 1}
+
+
+@pytest.mark.parametrize("extra", [(1.0,), (1.0, 2.0), (1.0, 2.0, 3.0, 4.0, 5.0)])
+def test_extra_sigma_of_another_length_is_refused_and_put_back(extra):
+    with pytest.raises(ValueError, match="3 downsampled axes"):
+        GaussianSplatScene(ZYX, appearance={"extra_sigma": extra})
+    good = (1.0, 2.0, 3.0)
+    scene = GaussianSplatScene(ZYX, appearance={"extra_sigma": good})
+    appearance, node = scene.visual.appearance, scene.gfx.node
+    with pytest.raises(Exception, match="3 downsampled axes"):
+        appearance.extra_sigma = extra
+    assert appearance.extra_sigma == good
+    assert node.extra_variance == (1.0, 4.0, 9.0)
+    # Later changes still arrive.
+    appearance.cutoff = 2.5
+    assert node.cutoff == 2.5
+    appearance.extra_sigma = None
+    assert node.extra_variance == (0.0, 0.0, 0.0)
+
+
+def test_depth_projection_applies_without_a_reslice_asked_for():
+    slab = ("z", 60.0, 5.0)
+    scene = GaussianSplatScene(YX, slab=slab)
+    in_slab, in_all = _light(scene), _light(GaussianSplatScene(YX))
+    assert 0 < in_slab < 0.9 * in_all
+    for mode, expected in (("full", in_all), ("slab", in_slab)):
+        scene.visual.appearance.depth_projection = mode
+        scene.load(reslice=False)
+        assert _light(scene) == pytest.approx(expected, rel=1e-3)
 
 
 @pytest.mark.parametrize(
@@ -288,12 +358,39 @@ def test_appearance_reaches_the_node():
     assert (node.floor_px, node.cutoff, node.depth_falloff) == (1.5, 2.5, 1.0)
     assert node.extra_variance == (1.0, 4.0, 9.0)
     assert node.render_order == 4
+    assert (node.camera_motion, node.half_resolution_while_moving) == ("coarse", False)
+    appearance.camera_motion = "half_resolution"
     assert node.half_resolution_while_moving
     appearance.camera_motion = "full"
     assert not node.half_resolution_while_moving
     assert node.material.depth_test
     appearance.depth_test = False
     assert not node.material.depth_test
+
+
+def test_a_2d_view_keeps_its_level_while_the_camera_moves():
+    scene = GaussianSplatScene(YX)
+    assert scene.visual.appearance.camera_motion == "coarse"
+    node = scene.gfx.node
+    assert (node.camera_motion, node.half_resolution_while_moving) == (
+        "half_resolution",
+        True,
+    )
+    # Toggled while live, both ways.
+    scene.controller.set_displayed_axes(scene.scene_id, (1, 2, 3))
+    scene.load()
+    assert (node.camera_motion, node.half_resolution_while_moving) == ("coarse", False)
+    assert node.material.depth_test
+    scene.controller.set_displayed_axes(scene.scene_id, (2, 3))
+    scene.load()
+    assert node.camera_motion == "half_resolution"
+    scene.visual.appearance.camera_motion = "full"
+    assert (node.camera_motion, node.half_resolution_while_moving) == ("full", False)
+
+
+def test_motion_draws_two_levels_up_by_default():
+    loading = MultiscaleGaussianSplatRenderConfig().loading
+    assert (loading.backstop_level, loading.intermediate_offsets) == (6, (2,))
 
 
 def test_the_depth_test_is_for_3d_views_only():
@@ -349,7 +446,9 @@ def test_a_coarsest_level_that_does_not_fit_is_refused():
             YX,
             scenes.store(table),
             channels={0: _channel()},
-            render_config=GaussianSplatRenderConfig(gpu_budget_bytes=12 * 4096 * 48),
+            render_config=MultiscaleGaussianSplatRenderConfig(
+                gpu_budget_bytes=12 * 4096 * 48
+            ),
         )
 
 
@@ -358,7 +457,7 @@ def test_a_canvas_too_large_for_the_gpu_draws_nothing_and_says_so(monkeypatch):
 
     scene = GaussianSplatScene(YX)
     assert scene.draw().any()
-    monkeypatch.setattr(_renderer, "canvas_refusal", lambda size, n: "Too large.")
+    monkeypatch.setattr(_renderer, "canvas_refusal", lambda *args: "Too large.")
     scene.view.invalidate_accumulation()
     with pytest.warns(RuntimeWarning, match="Nothing of it is drawn"):
         scene.draw()
@@ -389,7 +488,9 @@ def test_the_model_round_trips():
             shape=GaussianSplatSphere(center=(0.0, 0.0, 0.0), radius=1.0), mode="keep"
         ),
     )
-    again = GaussianSplatVisual.model_validate_json(scene.visual.model_dump_json())
+    again = MultiscaleGaussianSplatVisual.model_validate_json(
+        scene.visual.model_dump_json()
+    )
     assert again.channels == scene.visual.channels
     assert again.highlight == scene.visual.highlight
     assert again.render_config == scene.visual.render_config
@@ -650,7 +751,7 @@ def test_hidden_channels_and_what_lights_nothing_keep_their_limits():
 
 def test_several_visuals_get_the_same_limits():
     one = GaussianSplatScene(YX, channels={0: _channel()})
-    other = one.controller.add_gaussian_splat(
+    other = one.controller.add_gaussian_splat_multiscale(
         one.store, one.scene_id, {0: _channel()}, transform=one.visual.transform
     )
     one.controller.add_canvas(scene_id=one.scene_id, canvas_size=(64, 48))

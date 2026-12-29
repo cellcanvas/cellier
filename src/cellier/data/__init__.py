@@ -4,7 +4,9 @@ from cellier.data._base_data_store import BaseDataStore
 from cellier.data._dataset_info import DatasetInfo, MatrixSection, RowSection
 from cellier.data._types import DataStoreType
 from cellier.data.gaussian_splat import (
+    SPLAT_INSTANCE_DTYPE,
     ChannelColumn,
+    ColorColumns,
     DownsampledAxis,
     GaussianSplatBrickTable,
     GaussianSplatDeclaration,
@@ -12,6 +14,7 @@ from cellier.data.gaussian_splat import (
     GaussianSplatPage,
     GaussianSplatPageRequest,
     GaussianSplatParquetStore,
+    MultiscaleGaussianSplatMemoryStore,
     SlicedAxis,
     build_levels,
     estimate_contrast_limits,
@@ -34,9 +37,11 @@ from cellier.data.points._points_memory_store import PointsMemoryStore
 from cellier.data.points._points_requests import PointsData, PointsSliceRequest
 
 __all__ = [
+    "SPLAT_INSTANCE_DTYPE",
     "BaseDataStore",
     "ChannelColumn",
     "ChunkRequest",
+    "ColorColumns",
     "DataStoreType",
     "DatasetInfo",
     "DownsampledAxis",
@@ -59,6 +64,7 @@ __all__ = [
     "MeshLevel",
     "MeshMemoryStore",
     "MeshSliceRequest",
+    "MultiscaleGaussianSplatMemoryStore",
     "MultiscaleMeshStore",
     "MultiscaleZarrDataStore",
     "OMEZarrImageDataStore",

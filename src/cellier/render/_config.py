@@ -342,6 +342,12 @@ class RenderManagerConfig(CellierModel):
         frame.  A canvas draws about every 33 ms, so a value under that
         skips one frame at most.  0 turns the hold off.  Camera input ends
         a hold at once.
+    max_fps : float
+        The most frames a second a canvas draws.  rendercanvas applies the
+        cap in continuous mode too, so this is the frame rate of a canvas
+        whose content keeps changing.  Default 30, rendercanvas's own.  A
+        source of new frames at 60 Hz needs 60.  Set it live with
+        ``CellierController.set_max_fps``.
 
     Examples
     --------
@@ -366,6 +372,7 @@ class RenderManagerConfig(CellierModel):
         default_factory=AmbientOcclusionConfig
     )
     draw_hold_ms: float = Field(default=50.0, ge=0.0)
+    max_fps: float = Field(default=30.0, gt=0.0)
 
     @model_validator(mode="before")
     @classmethod

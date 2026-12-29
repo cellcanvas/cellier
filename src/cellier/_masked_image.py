@@ -110,12 +110,25 @@ def value_world_transform(
         The value store's level-0 system, the result's input.
     world : CoordinateSystem
         The scene's world system, the result's output.
+
+    Notes
+    -----
+    The result keeps ``transform``'s broadcast world axes: a world axis the
+    mask has no extent along (a ``t`` neither store has) is one the value
+    has none along either, since ``value_to_mask`` feeds only mask axes.
+    Without them, slicing that axis away from zero pulls back to an empty
+    region on the value side.  ``value_to_mask`` itself never broadcasts:
+    `check_masked_pair` refuses a value without one of the mask's axes.
     """
     matrix = np.asarray(transform.matrix, dtype=np.float64)
     if value_to_mask is not None:
         matrix = matrix @ np.asarray(value_to_mask.matrix, dtype=np.float64)
     return AffineTransform.from_matrix(
-        matrix, value_system, world, name="value_to_world"
+        matrix,
+        value_system,
+        world,
+        broadcast_output_axes=sorted(transform.broadcast_axes, key=world.resolve),
+        name="value_to_world",
     )
 
 

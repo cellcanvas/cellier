@@ -33,7 +33,10 @@ from cellier.convenience.gui import build_ortho_grid_widget
 from cellier.data import ChannelColumn, DownsampledAxis, build_levels
 from cellier.scene.dims import spatial_axes
 from cellier.transform import Axis
-from cellier.visuals import GaussianSplatAppearance, GaussianSplatChannelAppearance
+from cellier.visuals import (
+    GaussianSplatChannelAppearance,
+    MultiscaleGaussianSplatAppearance,
+)
 
 
 def make_localizations() -> dict[str, np.ndarray]:
@@ -99,10 +102,10 @@ def main() -> None:
     ]
 
     viewer = OrthoViewer(spatial_axes("z", "y", "x"))
-    viewer.add_gaussian_splat(
+    viewer.add_gaussian_splat_multiscale(
         store,
         channels,
-        GaussianSplatAppearance(depth_projection="slab"),
+        MultiscaleGaussianSplatAppearance(depth_projection="slab"),
         controls=controls,
     )
     for scene in viewer.scenes.values():

@@ -15,16 +15,17 @@ import pyarrow.parquet as pq
 import pytest
 
 from cellier.data import (
+    ColorColumns,
     DataStoreType,
-    GaussianSplatMemoryStore,
     GaussianSplatPageRequest,
     GaussianSplatParquetStore,
+    MultiscaleGaussianSplatMemoryStore,
     build_levels,
     estimate_levels,
 )
 from cellier.data.gaussian_splat import _build, _grid
 from cellier.data.gaussian_splat._grid import PAGE_ROWS
-from tests.data._gaussian_splat import declaration, space, steps, table
+from tests.data._gaussian_splat import COLOR, colored, declaration, space, steps, table
 
 REFERENCE = Path(__file__).with_name("gaussian_splat_levels.json")
 
@@ -462,6 +463,198 @@ def test_a_source_that_changes_is_noticed(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# Colours
+# ---------------------------------------------------------------------------
+
+STORED = ("red", "green", "blue", "alpha")
+
+
+def _colors(columns):
+    return np.column_stack([columns[c] for c in STORED])
+
+
+def _rows(store, level):
+    """Every stored column of a level."""
+    n = store.level_info(level).rows
+    return asyncio.run(store.read_rows(level, 0, n))
+
+
+def _mean_color(colors, weight):
+    """The colour of rows merged into one, a row at a time."""
+
+    def linear(v):
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+
+    def encoded(v):
+        return v * 12.92 if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055
+
+    light, total = [0.0, 0.0, 0.0], 0.0
+    for color, w in zip(colors.tolist(), weight, strict=True):
+        alpha = w * color[3] / 255
+        total += alpha
+        for k in range(3):
+            light[k] += alpha * linear(color[k] / 255)
+    if total == 0:
+        return [0, 0, 0, 0]
+    return [255 * encoded(v / total) for v in light] + [255 * total / sum(weight)]
+
+
+def test_colours_survive_level_0(tmp_path, kind):
+    source = colored()
+    source["id"] = np.arange(len(source["x"]))
+    store = _build_store(
+        kind, tmp_path, source, color=COLOR, attributes=("id", "photons")
+    )
+    rows = _rows(store, 0)
+    assert all(rows[c].dtype == np.uint8 for c in STORED)
+    want = np.column_stack([source[c] for c in "rgba"])[rows["id"]]
+    np.testing.assert_array_equal(_colors(rows), want)
+
+
+@pytest.mark.parametrize("level", [1, 2, 4, 7])
+def test_merged_colours_are_the_mean_of_their_localizations(tmp_path, kind, level):
+    store = _build_store(kind, tmp_path, colored(), color=COLOR)
+    base, merged = _colors(_rows(store, 0)), _rows(store, level)
+    got = _colors(merged)
+    # The merge keeps running sums, so rounding does not add up over levels.
+    runs = zip(merged["first_row"].tolist(), merged["row_count"].tolist(), strict=True)
+    for color, (first, count) in zip(got, runs, strict=True):
+        want = _mean_color(base[first : first + count], [1] * count)
+        np.testing.assert_allclose(color, want, rtol=0, atol=0.5 + 1e-6)
+
+
+def test_transparent_rows_colour_nothing():
+    n = 40
+    source = {k: v[:n] for k, v in table().items()}
+    # One cell: the same place, channel and step.
+    source |= {a: np.full(n, 10.0) for a in "xyz"}
+    source |= {"channel": np.zeros(n, int), "round": np.zeros(n, int)}
+    colors = np.tile(np.array([200, 100, 50, 255], "u1"), (n, 1))
+    colors[1::2] = (7, 255, 9, 0)
+    source |= zip("rgba", colors.T, strict=True)
+    store = build_levels(source, None, **declaration(color=COLOR))
+    for level in range(1, 8):
+        assert _colors(_rows(store, level)).tolist() == [[200, 100, 50, 128]]
+    source["a"] = np.zeros(n, "u1")
+    store = build_levels(source, None, **declaration(color=COLOR))
+    assert _colors(_rows(store, 1)).tolist() == [[0, 0, 0, 0]]
+
+
+@pytest.mark.parametrize("dtype", ["f2", "f4", "f8"])
+def test_float_colours_are_stored_as_bytes(tmp_path, kind, dtype):
+    source = colored(500)
+    want = build_levels(source, None, **declaration(color=COLOR))
+    source |= {c: (source[c] / 255).astype(dtype) for c in "rgba"}
+    store = _build_store(kind, tmp_path, source, color=COLOR)
+    for level in (0, 3):
+        np.testing.assert_array_equal(
+            _colors(_rows(store, level)), _colors(_rows(want, level))
+        )
+
+
+def test_colours_without_an_alpha_are_opaque():
+    source = colored(500)
+    del source["a"]
+    color = ColorColumns(red="r", green="g", blue="b")
+    store = build_levels(source, None, **declaration(color=color))
+    for level in range(8):
+        assert (_rows(store, level)["alpha"] == 255).all()
+
+
+def test_the_colour_changes_nothing_else(tmp_path, kind):
+    plain = build_levels(table(), None, **declaration())
+    store = _build_store(kind, tmp_path, colored(), color=COLOR)
+    for level in range(8):
+        a, b = _rows(plain, level), _rows(store, level)
+        assert set(b) - set(a) == set(STORED)
+        for name in a:
+            np.testing.assert_array_equal(a[name], b[name])
+
+
+def test_memory_and_disk_give_the_same_colours(tmp_path):
+    memory, parquet = (
+        _build_store(k, tmp_path, colored(), color=COLOR) for k in ("memory", "parquet")
+    )
+    for level in range(8):
+        stored = _colors(_rows(memory, level))
+        for brick, first in enumerate(memory.bricks(level).starts.tolist()):
+            a, b = (_page(s, level, brick).color for s in (memory, parquet))
+            assert a.dtype == b.dtype == np.uint8
+            np.testing.assert_array_equal(a, b)
+            np.testing.assert_array_equal(a, stored[first : first + len(a)])
+
+
+def test_colours_go_through_buckets(tmp_path):
+    source, kwargs = colored(), declaration(color=COLOR)
+    a = build_levels(source, tmp_path / "one", **kwargs)
+    b = build_levels(source, tmp_path / "many", bucket_rows=100, **kwargs)
+    for level in range(8):
+        np.testing.assert_array_equal(
+            _colors(_rows(a, level)), _colors(_rows(b, level))
+        )
+
+
+def test_a_store_without_colours_has_none(store):
+    assert _page(store, 0, 0).color is None
+    assert "color" not in store.declaration.model_dump()
+
+
+def test_a_coloured_store_round_trips_through_json(tmp_path, kind):
+    store = _build_store(kind, tmp_path, colored(300), color=COLOR)
+    loaded = type(store).model_validate_json(store.model_dump_json())
+    assert loaded.declaration.color == COLOR
+    np.testing.assert_array_equal(_page(loaded, 2, 0).color, _page(store, 2, 0).color)
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [("r", 1.5), ("g", -0.1), ("b", np.nan), ("a", np.inf)],
+)
+def test_bad_colours_are_counted_and_refused(column, value):
+    source = colored(100)
+    source[column] = source[column] / 255
+    source[column][:3] = value
+    with pytest.raises(ValueError, match=r"3 row\(s\) with a colour"):
+        build_levels(source, None, **declaration(color=COLOR))
+
+
+@pytest.mark.parametrize("kind_of", ["u1", "f4"])
+def test_a_null_colour_is_refused(kind_of):
+    source = {k: pa.array(v) for k, v in colored(20).items()}
+    source["g"] = pa.array([None, *([1] * 19)], pa.from_numpy_dtype(np.dtype(kind_of)))
+    with pytest.raises(ValueError, match=r"1 row\(s\) with a colour"):
+        build_levels(pa.table(source), None, **declaration(color=COLOR))
+
+
+@pytest.mark.parametrize("dtype", ["i8", "u2", "?", "U3"])
+def test_a_colour_of_the_wrong_type_is_refused(dtype):
+    source = colored(20)
+    source["r"] = source["r"].astype(dtype)
+    with pytest.raises(ValueError, match="the red of the colour must be uint8"):
+        build_levels(source, None, **declaration(color=COLOR))
+
+
+def test_a_stored_colour_of_another_type_is_refused(tmp_path):
+    build_levels(colored(), tmp_path / "levels", **declaration(color=COLOR))
+
+    def widen(t):
+        k = t.column_names.index("green")
+        return t.set_column(k, "green", t.column("green").cast(pa.int32()))
+
+    _rewrite(tmp_path / "levels/level_0.parquet", widen)
+    with pytest.raises(ValueError, match="column 'green' is int32"):
+        GaussianSplatParquetStore(path=str(tmp_path / "levels"))
+
+
+def test_the_estimate_takes_a_colour():
+    a = estimate_levels(table(), show=False, block_sizes=(64,), **declaration())
+    b = estimate_levels(
+        colored(), show=False, block_sizes=(64,), **declaration(color=COLOR)
+    )
+    assert a == b
+
+
+# ---------------------------------------------------------------------------
 # Writing
 # ---------------------------------------------------------------------------
 
@@ -481,6 +674,69 @@ def test_what_an_interrupted_build_left_is_replaced(tmp_path):
     (left / "buckets" / "0.arrow").write_bytes(b"junk")
     build_levels(table(100), tmp_path / "levels", **declaration())
     assert [p.name for p in tmp_path.iterdir()] == ["levels"]
+
+
+def _unrelated(folder, kind):
+    """Put something in *folder* that no build writes; its path."""
+    folder.mkdir()
+    (folder / "level_0.parquet").write_bytes(b"a level")
+    name = {"file": "notes.txt", "folder": "more", "like": "level_0.parquet.bak"}[kind]
+    if kind == "folder":
+        (folder / name).mkdir()
+        name = "more/notes.txt"
+    (folder / name).write_text("keep me")
+    return folder / name
+
+
+@pytest.mark.parametrize("kind", ["file", "folder", "like"])
+@pytest.mark.parametrize("name", ["levels", "levels.partial"])
+def test_a_folder_with_other_files_is_never_replaced(tmp_path, name, kind):
+    kept = _unrelated(tmp_path / name, kind)
+    shown = "more" if kind == "folder" else kept.name
+    with pytest.raises(FileExistsError, match=rf"{name}.*{shown}"):
+        build_levels(table(100), tmp_path / "levels", overwrite=True, **declaration())
+    assert kept.read_text() == "keep me"
+    assert (tmp_path / name / "level_0.parquet").exists()
+
+
+def test_other_files_among_the_buckets_are_kept(tmp_path):
+    buckets = tmp_path / "levels.partial" / "buckets"
+    buckets.mkdir(parents=True)
+    (buckets / "notes.txt").write_text("keep me")
+    with pytest.raises(FileExistsError, match=r"notes\.txt"):
+        build_levels(table(100), tmp_path / "levels", **declaration())
+    assert (buckets / "notes.txt").read_text() == "keep me"
+
+
+def test_a_file_that_appears_during_the_build_is_kept(tmp_path, monkeypatch):
+    out = tmp_path / "levels"
+    build_levels(table(100), out, **declaration())
+    merge = _build._Build.merge
+
+    def slow(self, sinks):
+        (out / "notes.txt").write_text("keep me")
+        return merge(self, sinks)
+
+    monkeypatch.setattr(_build._Build, "merge", slow)
+    with pytest.raises(FileExistsError, match=r"notes\.txt"):
+        build_levels(table(200), out, overwrite=True, **declaration())
+    assert (out / "notes.txt").read_text() == "keep me"
+
+
+def test_a_file_at_out_is_kept(tmp_path):
+    (tmp_path / "levels").write_text("keep me")
+    with pytest.raises(FileExistsError, match="not a folder"):
+        build_levels(table(100), tmp_path / "levels", overwrite=True, **declaration())
+    assert (tmp_path / "levels").read_text() == "keep me"
+
+
+def test_an_empty_folder_and_finders_are_replaced(tmp_path):
+    out = tmp_path / "levels"
+    out.mkdir()
+    build_levels(table(100), out, overwrite=True, **declaration())
+    (out / ".DS_Store").write_bytes(b"")
+    store = build_levels(table(200), out, overwrite=True, **declaration())
+    assert store.n_localizations == 200
 
 
 def test_a_failed_build_does_not_look_finished(tmp_path, monkeypatch):
@@ -558,7 +814,14 @@ def test_one_level_file_opens_alone(tmp_path):
     assert store.level_count == 1
 
 
-def _rewrite(path, change=lambda t: t, metadata=True, statistics=True, groups=None):
+def _rewrite(
+    path,
+    change=lambda t: t,
+    metadata=True,
+    statistics=True,
+    groups=None,
+    entry_change=lambda entry: entry,
+):
     f = pq.ParquetFile(path)
     tables = [
         f.read_row_group(g).replace_schema_metadata(None)
@@ -573,7 +836,8 @@ def _rewrite(path, change=lambda t: t, metadata=True, statistics=True, groups=No
         for t in tables:
             writer.write_table(t, row_group_size=2**30)
         if metadata:
-            writer.add_key_value_metadata({"cellier": entry.decode()})
+            changed = json.dumps(entry_change(json.loads(entry)))
+            writer.add_key_value_metadata({"cellier": changed})
 
 
 def test_files_of_another_tool_open_with_a_declaration(tmp_path):
@@ -623,6 +887,33 @@ def test_levels_in_the_wrong_order_are_refused(tmp_path):
     (folder / "level_2.parquet").rename(folder / "level_1.parquet")
     with pytest.raises(ValueError, match="says it is level 2; expected 1"):
         GaussianSplatParquetStore(path=str(folder))
+
+
+def test_a_missing_level_is_refused(tmp_path):
+    folder = tmp_path / "levels"
+    build_levels(table(), folder, n_levels=5, **declaration())
+    kept = (folder / "level_2.parquet").rename(tmp_path / "kept")
+    with pytest.raises(ValueError, match=r"level_2\.parquet is missing.*5 levels"):
+        GaussianSplatParquetStore(path=str(folder))
+    kept.rename(folder / "level_2.parquet")
+    (folder / "level_4.parquet").unlink()
+    with pytest.raises(ValueError, match=r"level_4\.parquet is missing.*5 levels"):
+        GaussianSplatParquetStore(path=str(folder))
+
+
+def test_one_file_of_several_does_not_open_alone(tmp_path):
+    build_levels(table(), tmp_path / "levels", n_levels=3, **declaration())
+    with pytest.raises(ValueError, match=r"one of 3 levels.*folder"):
+        GaussianSplatParquetStore(path=str(tmp_path / "levels/level_0.parquet"))
+
+
+@pytest.mark.parametrize("version", [2, None])
+def test_an_unknown_version_is_refused(tmp_path, version):
+    build_levels(table(), tmp_path / "levels", n_levels=1, **declaration())
+    path = tmp_path / "levels/level_0.parquet"
+    _rewrite(path, entry_change=lambda entry: entry | {"version": version})
+    with pytest.raises(ValueError, match=f"version {version}"):
+        GaussianSplatParquetStore(path=str(path))
 
 
 def test_a_missing_folder_says_so(tmp_path):
@@ -765,7 +1056,7 @@ def test_an_empty_memory_store_is_refused():
     store = build_levels(table(50), None, **declaration())
     columns = {k: v[:0] for k, v in store.levels[0].columns.items()}
     with pytest.raises(ValueError, match="at least one localization"):
-        GaussianSplatMemoryStore(
+        MultiscaleGaussianSplatMemoryStore(
             declaration=store.declaration, levels=[{"columns": columns}]
         )
 

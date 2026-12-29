@@ -16,7 +16,7 @@ from cellier.data.gaussian_splat._grid import PAGE_ROWS
 from cellier.render.block_cache._image_residency import pack_keys
 
 if TYPE_CHECKING:
-    from cellier.data.gaussian_splat._base_store import BaseGaussianSplatStore
+    from cellier.data.gaussian_splat._base_store import BaseMultiscaleGaussianSplatStore
 
 #: Bits a page number is shifted by, above what a brick's key takes.
 PAGE_SHIFT = 56
@@ -28,7 +28,7 @@ class GaussianSplatIndex:
 
     Parameters
     ----------
-    store : BaseGaussianSplatStore
+    store : BaseMultiscaleGaussianSplatStore
         Read once, when made: a store does not change.
 
     Attributes
@@ -56,7 +56,7 @@ class GaussianSplatIndex:
         rows spread evenly over its cells.
     """
 
-    def __init__(self, store: BaseGaussianSplatStore) -> None:
+    def __init__(self, store: BaseMultiscaleGaussianSplatStore) -> None:
         self.n_levels = store.level_count
         self.n_axes = len(store.downsampled_axes)
         self.step_shape = tuple(store.step_shape)

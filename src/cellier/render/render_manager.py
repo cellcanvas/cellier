@@ -502,6 +502,12 @@ class RenderManager:
         for canvas in self._canvases.values():
             canvas.apply_ambient_occlusion_config(self._config.ambient_occlusion)
 
+    def set_max_fps(self, max_fps: float) -> None:
+        """Set ``config.max_fps`` and apply it to every canvas."""
+        self._config.max_fps = max_fps
+        for canvas_view in self._canvases.values():
+            canvas_view.set_max_fps(self._config.max_fps)
+
     def set_scene_extent(self, scene_id: UUID, diagonal: float) -> None:
         """Give every canvas of a scene its box diagonal, for the occlusion radius.
 
@@ -1045,6 +1051,7 @@ class RenderManager:
             ambient_occlusion_enabled=self._config.ambient_occlusion.enabled,
             **canvas_view_kwargs,
         )
+        canvas_view.set_max_fps(self._config.max_fps)
         # Apply temporal config to the canvas's accumulation pass.
         canvas_view._accum_pass.blend_weight = self._config.temporal.blend_weight
         if not self._config.temporal.enabled:

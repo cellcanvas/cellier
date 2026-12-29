@@ -45,12 +45,16 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from uuid import UUID
 
-    from cellier.data.gaussian_splat._base_store import BaseGaussianSplatStore
+    from cellier.data.gaussian_splat._base_store import BaseMultiscaleGaussianSplatStore
     from cellier.render._requests import ReslicingRequest
     from cellier.render._spaces import RenderSpaces
     from cellier.render.scene_config import VisualRenderConfig
     from cellier.transform import BaseTransform
-    from cellier.visuals._gaussian_splat import GaussianSplatVisual
+    from cellier.visuals._gaussian_splat import (
+        GaussianSplatChannelAppearance,
+        GaussianSplatHighlight,
+        MultiscaleGaussianSplatVisual,
+    )
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,8 +62,8 @@ _LOGGER = logging.getLogger(__name__)
 _UNBOUNDED = 1.0e3
 
 
-class GFXGaussianSplatVisual(ClippingPlanesMixin):
-    """Draws one `GaussianSplatVisual`.
+class GFXMultiscaleGaussianSplatVisual(ClippingPlanesMixin):
+    """Draws one `MultiscaleGaussianSplatVisual`.
 
     One node serves 2D and 3D views.  Rows stay in the data frame on the GPU:
     the downsampled axes in declared order, about the grid's centre.  A view
@@ -68,9 +72,9 @@ class GFXGaussianSplatVisual(ClippingPlanesMixin):
 
     Parameters
     ----------
-    visual_model : GaussianSplatVisual
+    visual_model : MultiscaleGaussianSplatVisual
         The model.
-    store : BaseGaussianSplatStore
+    store : BaseMultiscaleGaussianSplatStore
         Its store.
     render_modes : set[str]
         ``{"2d"}``, ``{"3d"}`` or both.
@@ -89,8 +93,8 @@ class GFXGaussianSplatVisual(ClippingPlanesMixin):
 
     def __init__(
         self,
-        visual_model: GaussianSplatVisual,
-        store: BaseGaussianSplatStore,
+        visual_model: MultiscaleGaussianSplatVisual,
+        store: BaseMultiscaleGaussianSplatStore,
         render_modes: set[str],
         transform: BaseTransform,
     ) -> None:
@@ -139,7 +143,6 @@ class GFXGaussianSplatVisual(ClippingPlanesMixin):
         self.node.add(self._aabb_line)
         self._apply_appearance()
         self._apply_channels()
-        self._apply_highlight()
 
     # ------------------------------------------------------------------
     # The render visual's protocol
@@ -227,6 +230,8 @@ class GFXGaussianSplatVisual(ClippingPlanesMixin):
         # Cellier's displayed order is pygfx's reversed.
         out[:n_rendered, :n_axes] = columns[::-1]
         out[:n_rendered, 3] = offset[::-1]
+        if n_rendered == 3 and n_axes == 2:
+            raise_flat_data(out)
         out[3, 3] = 1.0
         return out
 
@@ -240,9 +245,7 @@ class GFXGaussianSplatVisual(ClippingPlanesMixin):
         if matrix is None:
             return
         self.node.data_matrix = matrix
-        self.node.material.depth_test = (
-            self._model.appearance.depth_test and len(self._displayed) == 3
-        )
+        self._apply_displayed()
         self._apply_bounds()
         self._apply_channels()
         self._apply_clipping_planes()
@@ -294,22 +297,13 @@ class GFXGaussianSplatVisual(ClippingPlanesMixin):
             slots.append(None)
         return slots
 
-    def _splat_channel(self, color, limits, opacity=1.0, visible=True) -> SplatChannel:
-        factor = self._limit_factor()
-        return SplatChannel(
-            color=tuple(float(v) for v in gfx.Color(color).to_physical()),
-            limits=(limits[0] * factor, limits[1] * factor),
-            opacity=float(opacity),
-            visible=bool(visible),
-        )
-
     def _apply_channels(self) -> None:
         hidden = SplatChannel((0.0, 0.0, 0.0), (0.0, 1.0), visible=False)
         channels = [hidden] * self.index.n_channels
+        factor = self._limit_factor()
+        per_splat = self._model.appearance.color_mode == "vertex"
         for number, channel in self._model.channels.items():
-            channels[number] = self._splat_channel(
-                channel.color, channel.contrast_limits, channel.opacity, channel.visible
-            )
+            channels[number] = splat_channel(channel, factor, per_splat=per_splat)
         self.node.channels = tuple(channels)
         self._apply_highlight()
 
@@ -328,8 +322,22 @@ class GFXGaussianSplatVisual(ClippingPlanesMixin):
             half[:n] = (np.asarray(shape.high) - np.asarray(shape.low)) / 2
         channel = None
         if highlight.mode == "highlight":
-            channel = self._splat_channel(highlight.color, highlight.contrast_limits)
+            channel = splat_channel(highlight, self._limit_factor())
         self.node.region = SplatRegion(shape.kind, tuple(center), tuple(half), channel)
+
+    def _apply_displayed(self) -> None:
+        """Set what depends on whether the view is 3D."""
+        a, node = self._model.appearance, self.node
+        in_3d = self._displayed is not None and len(self._displayed) == 3
+        node.material.depth_test = a.depth_test and in_3d
+        node.transparency_mode = a.transparency_mode if in_3d else "add"
+        # A 2D view keeps its level while it is panned: there, "coarse" is
+        # half resolution.
+        motion = a.camera_motion
+        if motion == "coarse" and not in_3d:
+            motion = "half_resolution"
+        node.camera_motion = motion
+        node.half_resolution_while_moving = motion == "half_resolution"
 
     def _apply_appearance(self) -> None:
         a = self._model.appearance
@@ -338,11 +346,9 @@ class GFXGaussianSplatVisual(ClippingPlanesMixin):
         node.floor_px = a.floor_px
         node.cutoff = a.cutoff
         node.depth_falloff = a.depth_falloff
-        node.camera_motion = a.camera_motion
-        node.half_resolution_while_moving = a.camera_motion == "half_resolution"
-        node.material.depth_test = (
-            a.depth_test and self._displayed is not None and len(self._displayed) == 3
-        )
+        node.color_mode = a.color_mode
+        node.depth_weight = a.depth_weight
+        self._apply_displayed()
         variance = np.zeros(3)
         if a.extra_sigma is not None:
             variance[: self.index.n_axes] = np.square(a.extra_sigma)
@@ -684,6 +690,8 @@ class GFXGaussianSplatVisual(ClippingPlanesMixin):
 
     def on_appearance_changed(self, event: Any) -> None:
         self._apply_appearance()
+        if event.field_name == "color_mode":
+            self._apply_channels()
 
     def on_channel_appearance_changed(self, event: Any) -> None:
         self._apply_channels()
@@ -714,13 +722,62 @@ class GFXGaussianSplatVisual(ClippingPlanesMixin):
             self._aabb_line.material.thickness = event.new_value
 
 
+def raise_flat_data(rendered_from_data: np.ndarray) -> None:
+    """Give data of two axes in a 3D view a third, along the normal of its plane.
+
+    The data is at 0 on it, so nothing moves; but the matrix can then be
+    inverted, which depth weights need.
+
+    Parameters
+    ----------
+    rendered_from_data : np.ndarray
+        ``(4, 4)``, changed in place.
+    """
+    normal = np.cross(*rendered_from_data[:3, :2].T)
+    length = np.linalg.norm(normal)
+    if length > 0:
+        rendered_from_data[:3, 2] = normal / np.sqrt(length)
+
+
+def splat_channel(
+    channel: GaussianSplatChannelAppearance | GaussianSplatHighlight,
+    limit_factor: float,
+    *,
+    per_splat: bool = False,
+) -> SplatChannel:
+    """How the shaders draw a channel, or a highlight.
+
+    Parameters
+    ----------
+    channel : GaussianSplatChannelAppearance or GaussianSplatHighlight
+        The model.
+    limit_factor : float
+        From its limits' unit to localizations per square world unit.
+    per_splat : bool
+        Whether its splats bring their own colours: then the channel's colour,
+        alpha included, is not used.
+    """
+    color, alpha = (1.0, 1.0, 1.0), 1.0
+    if not per_splat:
+        parsed = gfx.Color(channel.color)
+        color, alpha = tuple(float(v) for v in parsed.to_physical()), parsed.a
+    low, high = channel.contrast_limits
+    return SplatChannel(
+        color=color,
+        limits=(low * limit_factor, high * limit_factor),
+        # A highlight has neither.
+        opacity=float(getattr(channel, "opacity", 1.0) * alpha),
+        visible=bool(getattr(channel, "visible", True)),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Checks when a visual is added
 # ---------------------------------------------------------------------------
 
 
 def check_against_store(
-    visual: GaussianSplatVisual, store: BaseGaussianSplatStore
+    visual: MultiscaleGaussianSplatVisual, store: BaseMultiscaleGaussianSplatStore
 ) -> None:
     """Refuse a visual that names what its store does not have.
 
@@ -737,14 +794,9 @@ def check_against_store(
         )
     check_channel_numbers(visual.channels, names)
     n = len(store.downsampled_axes)
-    extra = visual.appearance.extra_sigma
-    if extra is not None and len(extra) != n:
-        raise ValueError(
-            f"extra_sigma has {len(extra)} numbers; the store has {n} downsampled axes."
-        )
+    check_extra_sigma(visual.appearance.extra_sigma, n)
+    check_color_mode(visual.appearance.color_mode, store)
     check_highlight(visual.highlight, n)
-    if any(count == 0 for count in (len(store.bricks(0).counts),)):
-        raise ValueError(f"{store.name!r} holds no localizations.")
 
 
 def check_channel_numbers(channels: Any, names: tuple[str, ...]) -> None:
@@ -754,6 +806,25 @@ def check_channel_numbers(channels: Any, names: tuple[str, ...]) -> None:
         raise ValueError(
             f"channels {unknown} are not in the store, which has "
             f"{len(names)}: {dict(enumerate(names))}."
+        )
+
+
+def check_extra_sigma(
+    extra: tuple[float, ...] | None, n_axes: int, axes: str = "downsampled axes"
+) -> None:
+    """Refuse an ``extra_sigma`` without one number per axis of the store."""
+    if extra is not None and len(extra) != n_axes:
+        raise ValueError(
+            f"extra_sigma has {len(extra)} numbers; the store has {n_axes} {axes}."
+        )
+
+
+def check_color_mode(color_mode: str, store: BaseMultiscaleGaussianSplatStore) -> None:
+    """Refuse colours per splat from a store that has none."""
+    if color_mode == "vertex" and not store.has_colors:
+        raise ValueError(
+            f"color_mode='vertex' needs a store with a colour per row, and "
+            f"{store.name!r} has none.  Build its levels with color=ColorColumns(...)."
         )
 
 
@@ -777,7 +848,7 @@ def check_clip_count(planes: Any) -> None:
 
 
 def check_coarsest_fits(
-    visual: GaussianSplatVisual, index: GaussianSplatIndex, budget_pages: int
+    visual: MultiscaleGaussianSplatVisual, index: GaussianSplatIndex, budget_pages: int
 ) -> None:
     """Refuse a store whose coarsest level does not fit as a backstop.
 

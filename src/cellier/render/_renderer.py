@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 import pygfx as gfx
 
+from cellier.render._float_blend import request_feature
 from cellier.render._splat_pick import SplatDraw, SplatHit, pick_splats
 from cellier.render._splats import (
     SplatNode,
@@ -42,6 +43,7 @@ class CellierRenderer(gfx.WgpuRenderer):
     """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
+        request_feature()  # before the device, which the next line may make
         super().__init__(*args, **kwargs)
         #: Whether the canvas's camera is in motion, for draws that are
         #: cheaper while it is.  Set by the canvas before each frame.
@@ -162,7 +164,8 @@ class CellierRenderer(gfx.WgpuRenderer):
             self._splat_step = SplatStep()
         self._splat_step.ensure_targets(
             self._blender.size,
-            max(wrappers[i].wobject.n_slots for i in cuts),
+            max(wrappers[i].wobject.n_sums for i in cuts),
+            max(wrappers[i].wobject.n_color_layers for i in cuts),
         )
 
         command_buffers = []
@@ -193,7 +196,9 @@ class CellierRenderer(gfx.WgpuRenderer):
 
     def _fits(self, node: SplatNode) -> bool:
         """Whether this canvas can draw *node*; says so once when it cannot."""
-        refusal = canvas_refusal(self._blender.size, node.n_slots)
+        refusal = canvas_refusal(
+            self._blender.size, node.n_slots, node.color_mode, node.transparency_mode
+        )
         if refusal is None:
             self._refused.discard(id(node))
             return True

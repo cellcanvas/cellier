@@ -1,7 +1,7 @@
 """Which bricks of localizations a view wants, in load order.
 
-The image visual's model: a coarse backstop, a stage one level coarser than
-the target, then the target, nearest first.  On top of the image's:
+The image visual's model: a coarse backstop, a stage some levels coarser
+than the target, then the target, nearest first.  On top of the image's:
 
 - the whole coarsest level of the steps shown is always loaded;
 - a brick is several pages, and a plan is cut by rows as well as pages;
@@ -80,8 +80,6 @@ class GaussianSplatPlan(NamedTuple):
         Per level, a bool per brick.
     seen : np.ndarray
         Per cell, whether it is in the view it was planned for.
-    eye : np.ndarray
-        Where distances are measured from, rendered.
     view : GaussianSplatView
         The view.
     n_truncated_target, n_truncated_backstop, n_truncated_intermediate : int
@@ -99,7 +97,6 @@ class GaussianSplatPlan(NamedTuple):
     coarse: list[np.ndarray]
     target: list[np.ndarray]
     seen: np.ndarray
-    eye: np.ndarray
     view: GaussianSplatView
     n_truncated_target: int
     n_truncated_backstop: int
@@ -266,7 +263,7 @@ class GaussianSplatPlanner:
         budget_pages : int
             Pages of the GPU budget, which the shares of *loading* are of.
         max_rows : int
-            Rows to aim for.
+            Rows to aim for.  Not applied to a forced level.
         bias : float
             Over 1 is coarser.
         force_level : int or None
@@ -317,7 +314,7 @@ class GaussianSplatPlanner:
         )
         target_ids = fitted.target
         n_cut_rows = 0
-        if not backstop_only:
+        if not backstop_only and force_level is None:
             fitted, coarse, target_ids, n_cut_rows = self._cut_rows(
                 fitted, coarse, seen, max_rows
             )
@@ -349,7 +346,6 @@ class GaussianSplatPlanner:
             coarse=coarse,
             target=target,
             seen=seen,
-            eye=np.asarray(view.eye, np.float64),
             view=view,
             n_truncated_target=int(fitted.n_truncated_target + n_cut_rows),
             n_truncated_backstop=int(fitted.n_truncated_backstop),

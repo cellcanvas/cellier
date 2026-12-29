@@ -1238,6 +1238,15 @@ class CanvasView:
         """
         self._accum_dirty = True
 
+    def set_max_fps(self, max_fps: float) -> None:
+        """Draw at most *max_fps* frames a second.
+
+        An offscreen canvas draws only when asked, so it ignores this.
+        """
+        if self._gui == "offscreen":
+            return
+        self._canvas.set_update_mode("continuous", max_fps=float(max_fps))
+
     def request_draw(self) -> None:
         """Request a redraw of the canvas.
 

@@ -39,6 +39,9 @@ GAUSSIAN_SPLAT_TITLE = "Gaussian splats"
 #: Fields of the appearance, in display order.
 SHARED_FIELDS: tuple[str, ...] = (
     "visible",
+    "color_mode",
+    "transparency_mode",
+    "depth_weight",
     "depth_projection",
     "extra_sigma",
     "depth_test",
@@ -61,6 +64,15 @@ OTHER_FIELDS: tuple[str, ...] = ("fit_to_view", "highlight")
 #: Every name a field list may hold.
 GAUSSIAN_SPLAT_FIELDS: tuple[str, ...] = SHARED_FIELDS + CHANNEL_FIELDS + OTHER_FIELDS
 
+#: Where colour may come from, in display order.
+COLOR_MODES: tuple[str, ...] = ("uniform", "vertex")
+
+#: How splats are put together, in display order.
+TRANSPARENCY_MODES: tuple[str, ...] = ("add", "weighted_blend")
+
+#: Appearance fields that decide which other rows mean something.
+_DECIDING_FIELDS: tuple[str, ...] = ("color_mode", "transparency_mode")
+
 #: What a depth projection may be, in display order.
 DEPTH_PROJECTIONS: tuple[str, ...] = ("full", "slab")
 
@@ -81,6 +93,18 @@ FIT_PERCENTILE: float = 99.5
 _FAR = 1e12
 
 _TOOLTIPS: dict[str, str] = {
+    "color_mode": (
+        "uniform: every localization of a channel has the channel's colour. "
+        "vertex: each has its own, from the data."
+    ),
+    "transparency_mode": (
+        "add: localizations add light, so brightness is density. "
+        "weighted_blend: they cover what is behind them, near ones first."
+    ),
+    "depth_weight": (
+        "How much more near localizations count in the colour of a pixel. "
+        "About 2 suits thin data, 8 dense surfaces."
+    ),
     "depth_projection": (
         "What a 2D view adds up. full: every depth, whatever the slider says. "
         "slab: the scene's slab at the slider's position."
@@ -95,7 +119,8 @@ _TOOLTIPS: dict[str, str] = {
     ),
     "camera_motion": (
         "What is drawn while the camera moves. half_resolution: half the "
-        "pixels on each axis. coarse: one level coarser. full: no change."
+        "pixels on each axis. coarse: the coarser levels already loaded. "
+        "full: no change."
     ),
     "contrast_limits": (
         "Densities that give none and all of the colour, in localizations per "
@@ -174,14 +199,22 @@ def color_to_hex(color: str) -> str:
     return gfx.Color(color).hex[:7]
 
 
+def color_alpha(color: str) -> str:
+    """The alpha of a colour as two hex digits; "" where it is opaque."""
+    import pygfx as gfx
+
+    alpha = round(gfx.Color(color).a * 255)
+    return "" if alpha == 255 else f"{alpha:02x}"
+
+
 class GaussianSplatControlsModel:
     """The rows of a Gaussian splat control and their values.
 
     Parameters
     ----------
-    visual : GaussianSplatVisual
+    visual : MultiscaleGaussianSplatVisual
         The visual, or the first of a group.
-    store : BaseGaussianSplatStore
+    store : BaseMultiscaleGaussianSplatStore
         What it reads.
     fields : Sequence[str]
         The names of `GAUSSIAN_SPLAT_FIELDS` to show.  Their order does not
@@ -228,10 +261,19 @@ class GaussianSplatControlsModel:
             (0.0, 1.0) if extents is None else tuple(map(float, extents[i]))
             for i in store.downsampled_axes
         ]
-        self.channels: dict[int, dict[str, Any]] = {}
+        self.has_colors: bool = store.has_colors
         self.values: dict[str, Any] = {}
+        # The alphas of colour rows: a colour input has none, so they are kept
+        # here and put back on an edit.
+        self.alphas: dict[str, str] = {}
         appearance = visual.appearance
+        #: The visual's, whether or not they have a row: they hide others.
+        self.modes: dict[str, str] = {
+            name: getattr(appearance, name) for name in _DECIDING_FIELDS
+        }
         for name in SHARED_FIELDS:
+            if name == "color_mode" and not self.has_colors:
+                continue
             if name in self.fields:
                 self.values[name] = self.shared_value(name, getattr(appearance, name))
         self.set_channels(visual.channels)
@@ -244,6 +286,22 @@ class GaussianSplatControlsModel:
         if name == "extra_sigma":
             return [0.0] * len(self.axis_names) if value is None else list(value)
         return value
+
+    def set_shared(self, name: str, value: Any) -> bool:
+        """Take one appearance value of the model; whether a row depends on it."""
+        if name in self.modes:
+            self.modes[name] = value
+        if name in self.values:
+            self.values[name] = self.shared_value(name, value)
+        return name in self.values or name in self.modes
+
+    def _set_color(self, row: str, color: str) -> None:
+        self.values[row] = color_to_hex(color)
+        self.alphas[row] = color_alpha(color)
+
+    def color(self, row: str) -> str:
+        """The colour of a row, with the alpha that the row does not show."""
+        return self.values[row] + self.alphas.get(row, "")
 
     def set_channels(self, channels: Mapping[int, Any]) -> None:
         """Take the channels of the model."""
@@ -264,8 +322,9 @@ class GaussianSplatControlsModel:
             return
         row = f"channel.{number}.{field}"
         if field == "color":
-            value = color_to_hex(value)
-        elif field == "contrast_limits":
+            self._set_color(row, value)
+            return
+        if field == "contrast_limits":
             value = [float(v) for v in value]
             self._set_bounds(row, value)
         self.values[row] = value
@@ -310,7 +369,7 @@ class GaussianSplatControlsModel:
                 (b - a) / 2 for a, b in zip(shape.low, shape.high, strict=True)
             ]
         if highlight.color is not None:
-            values["highlight.color"] = color_to_hex(highlight.color)
+            self._set_color("highlight.color", highlight.color)
             limits = [float(v) for v in highlight.contrast_limits]
             values["highlight.contrast_limits"] = limits
             self._set_bounds("highlight.contrast_limits", limits)
@@ -341,7 +400,7 @@ class GaussianSplatControlsModel:
             return GaussianSplatHighlight(shape=shape, mode="keep")
         return GaussianSplatHighlight(
             shape=shape,
-            color=values["highlight.color"],
+            color=self.color("highlight.color"),
             contrast_limits=tuple(values["highlight.contrast_limits"]),
         )
 
@@ -372,6 +431,16 @@ class GaussianSplatControlsModel:
                 )
 
         add("visible", "Visible", "bool")
+        if self.has_colors:
+            add("color_mode", "Color mode", "choice", choices=COLOR_MODES)
+        add(
+            "transparency_mode",
+            "Transparency",
+            "choice",
+            choices=TRANSPARENCY_MODES,
+            dimensions=3,
+        )
+        add("depth_weight", "Depth weight", "slider", high=8.0, dimensions=3)
         if len(self.axis_names) == 3:
             add(
                 "depth_projection",
@@ -505,6 +574,10 @@ class GaussianSplatControlsModel:
             for row in self.rows()
             if row.dimensions and displayed and row.dimensions not in displayed
         ]
+        if self.modes["transparency_mode"] == "add" and "depth_weight" in self.fields:
+            out.append("depth_weight")
+        if self.modes["color_mode"] == "vertex" and "color" in self.fields:
+            out += [f"channel.{number}.color" for number in self.channel_numbers]
         if "highlight" in self.fields:
             shape = self.values["highlight.shape"]
             unused = {
@@ -620,6 +693,8 @@ class GaussianSplatEditor:
             values[row] = before
             self._show(error_message(error))
         else:
+            if row in self.model.modes:
+                self.model.modes[row] = value
             self._show("")
 
     def _send_row(self, row: str, value: Any) -> None:
@@ -634,7 +709,9 @@ class GaussianSplatEditor:
             ]
         elif head == "channel":
             number, _, field = rest.partition(".")
-            if isinstance(value, list):
+            if field == "color":
+                value = self.model.color(row)
+            elif isinstance(value, list):
                 value = tuple(value)
             events = [
                 ChannelAppearanceUpdateEvent(me, i, int(number), field, value)
@@ -668,10 +745,8 @@ class GaussianSplatEditor:
                 return
             model.values["visible"] = event.visible
         elif isinstance(event, AppearanceChangedEvent):
-            name = event.field_name
-            if name not in model.values:
+            if not model.set_shared(event.field_name, event.new_value):
                 return
-            model.values[name] = model.shared_value(name, event.new_value)
         elif isinstance(event, ChannelAppearanceChangedEvent):
             model.set_channel(event.channel_index, event.field_name, event.new_value)
         elif isinstance(event, GaussianSplatChannelsChangedEvent):

@@ -13,9 +13,9 @@ from cellier.data import ChannelColumn, DownsampledAxis, SlicedAxis, build_level
 from cellier.render._splats import FIXED_SCALE
 from cellier.transform import AffineTransform, Axis, Plane
 from cellier.visuals import (
-    GaussianSplatAppearance,
     GaussianSplatChannelAppearance,
-    GaussianSplatVisual,
+    MultiscaleGaussianSplatAppearance,
+    MultiscaleGaussianSplatVisual,
 )
 from cellier.visuals._clipping import ClippingPlane
 
@@ -93,7 +93,7 @@ def axes() -> tuple:
     )
 
 
-def store(source=None):
+def store(source=None, **kwargs):
     """`table` in RAM, with its levels."""
     return build_levels(
         table() if source is None else source,
@@ -102,6 +102,7 @@ def store(source=None):
         channel=ChannelColumn("channel", names=("a", "b")),
         attributes=("photons",),
         block_size=16,
+        **kwargs,
     )
 
 
@@ -154,21 +155,23 @@ class GaussianSplatScene:
             self.controller.update_thickness(scene.id, {axis: slab[2]})
             self.controller.update_slice_indices(scene.id, {axis: slab[1]})
             appearance["depth_projection"] = "slab"
-        self.visual: GaussianSplatVisual = self.controller.add_gaussian_splat(
-            self.store,
-            scene.id,
-            channels
-            or {
-                0: GaussianSplatChannelAppearance(
-                    contrast_limits=(0.0, 0.01), color="#ff0000"
-                ),
-                1: GaussianSplatChannelAppearance(
-                    contrast_limits=(0.0, 0.01), color="#00ff00"
-                ),
-            },
-            appearance=GaussianSplatAppearance(**appearance),
-            transform=transform,
-            **kwargs,
+        self.visual: MultiscaleGaussianSplatVisual = (
+            self.controller.add_gaussian_splat_multiscale(
+                self.store,
+                scene.id,
+                channels
+                or {
+                    0: GaussianSplatChannelAppearance(
+                        contrast_limits=(0.0, 0.01), color="#ff0000"
+                    ),
+                    1: GaussianSplatChannelAppearance(
+                        contrast_limits=(0.0, 0.01), color="#00ff00"
+                    ),
+                },
+                appearance=MultiscaleGaussianSplatAppearance(**appearance),
+                transform=transform,
+                **kwargs,
+            )
         )
         if clip is not None:
             self.visual.clipping_planes = (clipping_plane(self.store, *clip),)

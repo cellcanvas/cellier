@@ -56,7 +56,7 @@ VisualKind = Literal[
     "points",
     "lines",
     "graph",
-    "gaussian_splat",
+    "multiscale_gaussian_splat",
 ]
 """The kinds of visual, one per ``add_*`` method of the viewers."""
 
@@ -181,12 +181,16 @@ class GaussianSplatControl(Control):
     fields : list[str]
         The rows to show, e.g. ``["visible", "color", "contrast_limits"]``.
         Required and not empty.  The list chooses rows; it does not order
-        them.  Shared: ``visible``, ``depth_projection`` (2D),
-        ``extra_sigma``, ``depth_test``, ``depth_falloff`` and
-        ``camera_motion`` (3D).  Per channel: ``channel_visible``, ``color``,
-        ``contrast_limits``, ``opacity``.  Others: ``fit_to_view``, a button
-        that sets the limits of every visible channel, and of the highlight,
-        from the pixels drawn now; and ``highlight``.
+        them.  Shared: ``visible``, ``color_mode`` (where the store has a
+        colour per row), ``transparency_mode`` and ``depth_weight`` (3D; the
+        second hidden while the first is ``"add"``), ``depth_projection``
+        (2D), ``extra_sigma``, ``depth_test``, ``depth_falloff`` and
+        ``camera_motion`` (3D).  Per channel: ``channel_visible``, ``color``
+        (hidden while ``color_mode`` is ``"vertex"``), ``contrast_limits``,
+        ``opacity``.  Others:
+        ``fit_to_view``, a button that sets the limits of every visible
+        channel, and of the highlight, from the pixels drawn now; and
+        ``highlight``.
     limits_range : tuple[float, float] or None
         Bounds of the contrast sliders, in localizations per square data
         unit.  ``None`` is 0 to twice the upper limit, and again whenever
@@ -516,7 +520,9 @@ FIELD_KINDS: dict[str, dict[str, str]] = {
         "edge_thickness": "edge_thickness",
         "edge_thickness_space": "edge_thickness_space",
     },
-    "gaussian_splat": dict.fromkeys(GAUSSIAN_SPLAT_FIELDS, "gaussian_splat"),
+    "multiscale_gaussian_splat": dict.fromkeys(
+        GAUSSIAN_SPLAT_FIELDS, "multiscale_gaussian_splat"
+    ),
 }
 """Per visual kind: field name to the kind of control that drives it.
 
@@ -592,7 +598,7 @@ ALLOWED_CONTROLS: dict[str, tuple[type[Control], ...]] = {
     "lines": (FieldControls, *_COMMON_CONTROLS),
     "graph": (FieldControls, TrailControl, *_COMMON_CONTROLS),
     # No outline or ambient occlusion: splats write no ids for either to read.
-    "gaussian_splat": (
+    "multiscale_gaussian_splat": (
         GaussianSplatControl,
         LevelOfDetailControl,
         LoadingIndicator,
@@ -616,7 +622,7 @@ _ADD_METHODS: dict[str, str] = {
     "points": "add_points",
     "lines": "add_lines",
     "graph": "add_graph",
-    "gaussian_splat": "add_gaussian_splat",
+    "multiscale_gaussian_splat": "add_gaussian_splat_multiscale",
 }
 
 _ACCEPTED_FORMS = (

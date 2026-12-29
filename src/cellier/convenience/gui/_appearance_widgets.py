@@ -234,7 +234,7 @@ def _any_trail(spec: ControlSpec, visual_ids, controller=None):
 
 ANYWIDGET_BUILDERS = {
     "image": _any_image,
-    "gaussian_splat": _any_gaussian_splat,
+    "multiscale_gaussian_splat": _any_gaussian_splat,
     "level_of_detail": _any_level_of_detail,
     "trail": _any_trail,
     "aabb": _any_aabb,

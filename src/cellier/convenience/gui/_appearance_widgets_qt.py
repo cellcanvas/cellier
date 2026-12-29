@@ -242,7 +242,7 @@ def _qt_trail(spec, visual_ids, controller):
 
 QT_BUILDERS = {
     "image": _qt_image,
-    "gaussian_splat": _qt_gaussian_splat,
+    "multiscale_gaussian_splat": _qt_gaussian_splat,
     "level_of_detail": _qt_level_of_detail,
     "trail": _qt_trail,
     "aabb": _qt_aabb,

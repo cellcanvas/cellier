@@ -46,6 +46,17 @@ class RenderSettingsMixin:
         """
         return self.controller.render_config
 
+    # -- Frame rate -----------------------------------------------------
+
+    @property
+    def max_fps(self) -> float:
+        """The most frames a second each canvas draws (default 30)."""
+        return self.controller.render_config.max_fps
+
+    @max_fps.setter
+    def max_fps(self, value: float) -> None:
+        self.controller.set_max_fps(value)
+
     # -- Outlines -------------------------------------------------------
 
     @property

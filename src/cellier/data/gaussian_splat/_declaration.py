@@ -10,7 +10,13 @@ import itertools
 import math
 from typing import Annotated, Any, Literal, Union
 
-from pydantic import ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    ConfigDict,
+    Field,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from cellier._model import CellierModel
 from cellier.transform import Axis  # noqa: TC001
@@ -18,7 +24,8 @@ from cellier.transform import Axis  # noqa: TC001
 #: Steps allowed in total, over every sliced axis together.
 MAX_STEPS: int = 256
 
-#: Columns reserved for a colour per localization; not written yet.
+#: The stored columns of a colour per localization.  Reserved whether or not
+#: one is declared, so that a name means the same in every store.
 RESERVED_COLUMNS: tuple[str, ...] = ("red", "green", "blue", "alpha")
 
 
@@ -182,6 +189,36 @@ class ChannelColumn(CellierModel):
         return names
 
 
+class ColorColumns(CellierModel):
+    """The columns of a colour per localization.
+
+    Colours are sRGB.  Each column is ``uint8``, or floating point from 0 to
+    1; both are stored as ``uint8``.  Merged rows hold the mean of their
+    localizations' colours in linear light, weighted by alpha, and the mean
+    alpha.
+
+    Parameters
+    ----------
+    red, green, blue : str
+        The source columns.
+    alpha : str or None
+        The source column of the alpha; ``None`` (default) is opaque.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    red: str
+    green: str
+    blue: str
+    alpha: str | None = None
+
+    @property
+    def columns(self) -> dict[str, str]:
+        """The source column of each component that has one."""
+        found = {name: getattr(self, name) for name in RESERVED_COLUMNS}
+        return {name: column for name, column in found.items() if column is not None}
+
+
 class GaussianSplatDeclaration(CellierModel):
     """The role of every column of a source, and the grid to build on.
 
@@ -195,6 +232,8 @@ class GaussianSplatDeclaration(CellierModel):
         any number of `SlicedAxis`.
     channel : ChannelColumn or None
         The channel column; ``None`` for one channel without a name.
+    color : ColorColumns or None
+        The columns of a colour per localization; ``None`` for no colours.
     attributes : tuple of str
         Columns kept in level 0 and read by picks only.
     drop : tuple of str
@@ -207,9 +246,19 @@ class GaussianSplatDeclaration(CellierModel):
 
     axes: tuple[GaussianSplatAxis, ...]
     channel: ChannelColumn | None = None
+    color: ColorColumns | None = None
     attributes: tuple[str, ...] = ()
     drop: tuple[str, ...] = ()
     block_size: int = 128
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: Any):
+        # No return type: with one, the JSON schema would lose the fields.
+        # Releases without colours refuse the field, and can read these files.
+        data = handler(self)
+        if self.color is None:
+            data.pop("color", None)
+        return data
 
     @model_validator(mode="after")
     def _check(self) -> GaussianSplatDeclaration:
@@ -247,6 +296,8 @@ class GaussianSplatDeclaration(CellierModel):
                 roles.append((a.sigma, f"sigma of '{a.axis.name}'"))
         if self.channel is not None:
             roles.append((self.channel.column, "channel"))
+        if self.color is not None:
+            roles += [(c, name) for name, c in self.color.columns.items()]
         roles += [(c, "attribute") for c in self.attributes]
         roles += [(c, "drop") for c in self.drop]
         return roles
@@ -365,11 +416,18 @@ class GaussianSplatDeclaration(CellierModel):
         channel = () if self.channel is None else ("channel",)
         return (*channel, *(a.axis.name for a in self.sliced))
 
+    @property
+    def color_columns(self) -> tuple[str, ...]:
+        """Stored colour columns, ``uint8`` at every level; none without a colour."""
+        return () if self.color is None else RESERVED_COLUMNS
+
     def draw_columns(self, level: int) -> tuple[str, ...]:
         """The columns a draw reads at *level*, as they are stored."""
         if level == 0:
-            return (*self.position_columns, *self.sigma_columns)
-        return (*self.position_columns, "weight", *self.covariance_columns)
+            shape = self.sigma_columns
+        else:
+            shape = ("weight", *self.covariance_columns)
+        return (*self.position_columns, *shape, *self.color_columns)
 
     @property
     def source_columns(self) -> tuple[str, ...]:

@@ -34,7 +34,10 @@ from cellier.convenience.gui import build_canvas_widget
 from cellier.data import ChannelColumn, DownsampledAxis, build_levels
 from cellier.scene.dims import spatial_axes
 from cellier.transform import Axis
-from cellier.visuals import GaussianSplatAppearance, GaussianSplatChannelAppearance
+from cellier.visuals import (
+    GaussianSplatChannelAppearance,
+    MultiscaleGaussianSplatAppearance,
+)
 
 
 def make_localizations() -> dict[str, np.ndarray]:
@@ -100,10 +103,10 @@ def main() -> None:
     ]
 
     viewer = Viewer(spatial_axes("z", "y", "x"), displayed_axes=("z", "y", "x"))
-    viewer.add_gaussian_splat(
+    viewer.add_gaussian_splat_multiscale(
         store,
         channels,
-        GaussianSplatAppearance(depth_projection="slab"),
+        MultiscaleGaussianSplatAppearance(depth_projection="slab"),
         controls=controls,
     )
     viewer.controller.update_thickness(viewer.scene.id, {0: 250.0})

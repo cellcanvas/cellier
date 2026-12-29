@@ -34,31 +34,35 @@ from cellier.events import GaussianSplatContrastFitUpdateEvent
 from cellier.gui._gaussian_splat_controls import (
     CAMERA_MOTIONS,
     CHANNEL_FIELDS,
+    COLOR_MODES,
     DEPTH_PROJECTIONS,
     GAUSSIAN_SPLAT_FIELDS,
     HIGHLIGHT_MODES,
     HIGHLIGHT_SHAPES,
     SHARED_FIELDS,
+    TRANSPARENCY_MODES,
     GaussianSplatControlsModel,
     decimals_for,
     limits_bounds,
 )
 from cellier.visuals import (
-    GaussianSplatAppearance,
     GaussianSplatBox,
     GaussianSplatChannelAppearance,
     GaussianSplatHighlight,
     GaussianSplatSphere,
-    GaussianSplatVisual,
+    MultiscaleGaussianSplatAppearance,
+    MultiscaleGaussianSplatVisual,
 )
-from tests.data._gaussian_splat import declaration, table
+from tests.data._gaussian_splat import COLOR, colored, declaration, table
 
 WORLD = [("round", "time"), ("z", "space"), ("y", "space"), ("x", "space")]
 EVERY = list(GAUSSIAN_SPLAT_FIELDS)
 
 
-def _store():
-    return build_levels(table(400), None, **declaration())
+def _store(colors: bool = True):
+    if not colors:
+        return build_levels(table(400), None, **declaration())
+    return build_levels(colored(400), None, **declaration(color=COLOR))
 
 
 def _channels() -> dict[int, GaussianSplatChannelAppearance]:
@@ -103,11 +107,12 @@ def _build(viewer):
 def _control(gui, made, *, displayed=("y", "x"), fields=EVERY, **kwargs):
     """``(viewer, visual, control)`` of a viewer with only that control."""
     options = kwargs.pop("options", {})
+    data = kwargs.pop("store", None) or _store()
     viewer = Viewer(WORLD, displayed_axes=displayed, gui=gui)
     made.append(viewer)
-    visual = viewer.add_gaussian_splat(
-        _store(),
-        _channels(),
+    visual = viewer.add_gaussian_splat_multiscale(
+        data,
+        kwargs.pop("channels", None) or _channels(),
         controls=[GaussianSplatControl(fields=fields, **options)],
         **kwargs,
     )
@@ -179,19 +184,27 @@ def _choices(model, field):
 
 
 def test_the_choices_are_the_models():
-    assert DEPTH_PROJECTIONS == _choices(GaussianSplatAppearance, "depth_projection")
-    assert CAMERA_MOTIONS == _choices(GaussianSplatAppearance, "camera_motion")
+    assert COLOR_MODES == _choices(MultiscaleGaussianSplatAppearance, "color_mode")
+    assert TRANSPARENCY_MODES == _choices(
+        MultiscaleGaussianSplatAppearance, "transparency_mode"
+    )
+    assert DEPTH_PROJECTIONS == _choices(
+        MultiscaleGaussianSplatAppearance, "depth_projection"
+    )
+    assert CAMERA_MOTIONS == _choices(
+        MultiscaleGaussianSplatAppearance, "camera_motion"
+    )
     assert HIGHLIGHT_MODES == _choices(GaussianSplatHighlight, "mode")
     kinds = [_choices(m, "kind")[0] for m in (GaussianSplatSphere, GaussianSplatBox)]
     assert HIGHLIGHT_SHAPES == ("none", *kinds)
 
 
 def test_the_fields_are_the_models():
-    assert set(SHARED_FIELDS) <= set(GaussianSplatAppearance.model_fields)
+    assert set(SHARED_FIELDS) <= set(MultiscaleGaussianSplatAppearance.model_fields)
     names = {name.removeprefix("channel_") for name in CHANNEL_FIELDS}
     assert names == set(GaussianSplatChannelAppearance.model_fields)
     assert len(set(GAUSSIAN_SPLAT_FIELDS)) == len(GAUSSIAN_SPLAT_FIELDS)
-    assert "highlight" in GaussianSplatVisual.model_fields
+    assert "highlight" in MultiscaleGaussianSplatVisual.model_fields
 
 
 @pytest.mark.parametrize(
@@ -216,7 +229,7 @@ def test_the_bounds_hold_the_limits(limits, bounds):
 
 def _model(fields=EVERY, highlight=None, **kwargs):
     store = _store()
-    visual = GaussianSplatVisual(
+    visual = MultiscaleGaussianSplatVisual(
         name="v",
         data_store_id=str(store.id),
         channels=_channels(),
@@ -308,7 +321,7 @@ def test_a_2d_store_has_no_depth_row():
         axes=(space("y"), space("x")),
         channel=ChannelColumn("channel", names=("a", "b")),
     )
-    visual = GaussianSplatVisual(
+    visual = MultiscaleGaussianSplatVisual(
         name="v", data_store_id=str(store.id), channels=_channels()
     )
     model = GaussianSplatControlsModel(visual, store, fields=EVERY)
@@ -335,11 +348,21 @@ def test_the_control_starts_with_the_visuals_values(gui, made):
     assert shown["highlight.radius"] == [50.0]
 
 
+ONLY_3D = {
+    "transparency_mode",
+    "depth_weight",
+    "depth_test",
+    "depth_falloff",
+    "camera_motion",
+}
+
+
 @pytest.mark.parametrize(
     ("displayed", "hidden"),
     [
-        (("y", "x"), {"depth_test", "depth_falloff", "camera_motion"}),
-        (("z", "y", "x"), {"depth_projection"}),
+        (("y", "x"), ONLY_3D),
+        # The weight is hidden while the localizations add light.
+        (("z", "y", "x"), {"depth_projection", "depth_weight"}),
     ],
 )
 def test_rows_for_the_other_dimension_are_hidden(gui, made, displayed, hidden):
@@ -352,7 +375,7 @@ def test_rows_for_the_other_dimension_are_hidden(gui, made, displayed, hidden):
 def test_the_rows_follow_the_viewer_between_2d_and_3d(gui, made):
     viewer, _, control = _control(gui, made, fields=list(SHARED_FIELDS))
     viewer.set_displayed_dimensions(("z", "y", "x"))
-    assert _hidden(gui, control) == {"depth_projection"}
+    assert _hidden(gui, control) == {"depth_projection", "depth_weight"}
     viewer.set_displayed_dimensions(("y", "x"))
     assert "depth_test" in _hidden(gui, control)
 
@@ -361,6 +384,9 @@ def test_the_rows_follow_the_viewer_between_2d_and_3d(gui, made):
     ("row", "value", "field", "expected"),
     [
         ("visible", False, "visible", False),
+        ("color_mode", "vertex", "color_mode", "vertex"),
+        ("transparency_mode", "weighted_blend", "transparency_mode", "weighted_blend"),
+        ("depth_weight", 7.5, "depth_weight", 7.5),
         ("depth_projection", "slab", "depth_projection", "slab"),
         ("extra_sigma", [1.0, 2.0, 3.0], "extra_sigma", (1.0, 2.0, 3.0)),
         ("depth_test", False, "depth_test", False),
@@ -376,12 +402,110 @@ def test_a_shared_edit_reaches_the_visual(gui, made, row, value, field, expected
     assert _shown(gui, control)[row] == value
 
 
+COLOR_ROWS = {"channel.0.color", "channel.1.color"}
+
+
+def test_the_channel_colours_are_hidden_while_splats_have_their_own(gui, made):
+    _, visual, control = _control(gui, made, fields=["color_mode", *CHANNEL_FIELDS])
+    assert _hidden(gui, control) == set()
+    _edit(gui, control, "color_mode", "vertex")
+    assert _hidden(gui, control) == COLOR_ROWS
+    # And after a change from outside.
+    visual.appearance.color_mode = "uniform"
+    assert _hidden(gui, control) == set()
+    assert _shown(gui, control)["color_mode"] == "uniform"
+
+
+def test_the_channel_colours_are_hidden_without_a_row_for_the_mode(gui, made):
+    _, visual, control = _control(
+        gui,
+        made,
+        fields=["color", "opacity"],
+        appearance=MultiscaleGaussianSplatAppearance(color_mode="vertex"),
+    )
+    assert _hidden(gui, control) == COLOR_ROWS
+    visual.appearance.color_mode = "uniform"
+    assert _hidden(gui, control) == set()
+
+
+def test_the_depth_weight_is_shown_where_it_means_something(gui, made):
+    fields = ["transparency_mode", "depth_weight"]
+    viewer, visual, control = _control(
+        gui, made, displayed=("z", "y", "x"), fields=fields
+    )
+    assert _hidden(gui, control) == {"depth_weight"}
+    _edit(gui, control, "transparency_mode", "weighted_blend")
+    assert _hidden(gui, control) == set()
+    viewer.set_displayed_dimensions(("y", "x"))
+    assert _hidden(gui, control) == set(fields)
+    viewer.set_displayed_dimensions(("z", "y", "x"))
+    assert _hidden(gui, control) == set()
+    # And after a change from outside.
+    visual.appearance.transparency_mode = "add"
+    assert _hidden(gui, control) == {"depth_weight"}
+    visual.appearance.depth_weight = 2.0
+    assert _shown(gui, control) == {"transparency_mode": "add", "depth_weight": 2.0}
+
+
+def test_the_depth_weight_follows_the_mode_without_a_row_for_it(gui, made):
+    appearance = MultiscaleGaussianSplatAppearance(transparency_mode="weighted_blend")
+    _, visual, control = _control(
+        gui,
+        made,
+        displayed=("z", "y", "x"),
+        fields=["depth_weight"],
+        appearance=appearance,
+    )
+    assert _hidden(gui, control) == set()
+    visual.appearance.transparency_mode = "add"
+    assert _hidden(gui, control) == {"depth_weight"}
+
+
+def test_the_slider_ends_where_the_depth_weight_does():
+    row = next(r for r in _model().rows() if r.id == "depth_weight")
+    MultiscaleGaussianSplatAppearance(depth_weight=row.low)
+    MultiscaleGaussianSplatAppearance(depth_weight=row.high)
+    with pytest.raises(ValueError):
+        MultiscaleGaussianSplatAppearance(depth_weight=row.high + 0.1)
+
+
+def test_a_store_without_colours_has_no_row_for_the_mode(gui, made):
+    _, _, control = _control(gui, made, store=_store(colors=False))
+    assert "color_mode" not in _shown(gui, control)
+    assert "color_mode" not in {row.id for row in control.editor.rows}
+
+
+def test_a_colour_edit_keeps_the_alpha(gui, made):
+    channels = _channels()
+    channels[0].color = "#ff00ff80"
+    _, visual, control = _control(
+        gui,
+        made,
+        fields=["color", "highlight"],
+        channels=channels,
+        highlight=SPHERE.model_copy(update={"color": "#ffffff40"}),
+    )
+    assert _shown(gui, control)["channel.0.color"] == "#ff00ff"
+    _edit(gui, control, "channel.0.color", "#123456")
+    assert visual.channels[0].color == "#12345680"
+    _edit(gui, control, "channel.1.color", "#123456")
+    assert visual.channels[1].color == "#123456"
+    _edit(gui, control, "highlight.radius", [40.0])
+    assert visual.highlight.color == "#ffffff40"
+    _edit(gui, control, "highlight.color", "#ffff00")
+    assert visual.highlight.color == "#ffff0040"
+    # An alpha set from outside is the one that is kept.
+    visual.channels[0].color = "red"
+    _edit(gui, control, "channel.0.color", "#abcdef")
+    assert visual.channels[0].color == "#abcdef"
+
+
 def test_an_extra_sigma_of_zeros_is_none(gui, made):
     _, visual, control = _control(
         gui,
         made,
         fields=["extra_sigma"],
-        appearance=GaussianSplatAppearance(extra_sigma=(1.0, 0.0, 0.0)),
+        appearance=MultiscaleGaussianSplatAppearance(extra_sigma=(1.0, 0.0, 0.0)),
     )
     _edit(gui, control, "extra_sigma", [0.0, 0.0, 0.0])
     assert visual.appearance.extra_sigma is None
@@ -454,17 +578,17 @@ def test_replaced_channels_replace_the_rows(gui, made):
 
 def test_a_refused_edit_is_undone_and_explained(gui, made):
     """Showing a second channel is one too many here."""
-    from cellier.visuals import GaussianSplatRenderConfig
+    from cellier.visuals import MultiscaleGaussianSplatRenderConfig
 
     channels = _channels()
     channels[1].visible = False
     viewer = Viewer(WORLD, displayed_axes=("y", "x"), gui=gui)
     made.append(viewer)
-    visual = viewer.add_gaussian_splat(
+    visual = viewer.add_gaussian_splat_multiscale(
         _store(),
         channels,
         controls=[GaussianSplatControl(fields=["channel_visible"])],
-        render_config=GaussianSplatRenderConfig(max_channels=1),
+        render_config=MultiscaleGaussianSplatRenderConfig(max_channels=1),
     )
     (control,) = _build(viewer)
     _edit(gui, control, "channel.1.visible", True)
@@ -506,7 +630,7 @@ def test_a_fit_from_the_button_changes_nothing_before_a_frame(gui, made):
 def test_every_control_of_the_kind_can_be_built(gui, made):
     viewer = Viewer(WORLD, displayed_axes=("z", "y", "x"), gui=gui)
     made.append(viewer)
-    viewer.add_gaussian_splat(
+    viewer.add_gaussian_splat_multiscale(
         _store(),
         _channels(),
         controls=[
@@ -526,7 +650,7 @@ def test_every_control_of_the_kind_can_be_built(gui, made):
 def test_the_level_of_detail_control_edits_the_visual(gui, made):
     viewer = Viewer(WORLD, displayed_axes=("z", "y", "x"), gui=gui)
     made.append(viewer)
-    visual = viewer.add_gaussian_splat(
+    visual = viewer.add_gaussian_splat_multiscale(
         _store(), _channels(), controls=[LevelOfDetailControl()]
     )
     (control,) = _build(viewer)
@@ -542,7 +666,7 @@ def test_the_level_of_detail_control_edits_the_visual(gui, made):
 def test_the_panels_of_an_ortho_viewer_are_edited_together(gui, made, qtbot):
     viewer = OrthoViewer(WORLD, spatial_axes=("z", "y", "x"), gui=gui)
     made.append(viewer)
-    visuals = viewer.add_gaussian_splat(
+    visuals = viewer.add_gaussian_splat_multiscale(
         _store(), _channels(), controls=[GaussianSplatControl(fields=EVERY)]
     )
     visuals = list(visuals.values())

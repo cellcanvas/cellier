@@ -100,6 +100,9 @@ class GaussianSplatPage:
         grid's corner.
     base_starts : np.ndarray
         ``(m,)`` int64, the first row of each run.
+    color : np.ndarray or None
+        ``(n, 4)`` uint8, the rows' own sRGB colours and alpha; ``None`` for
+        a store that declares no colour.
     """
 
     level: int
@@ -110,6 +113,7 @@ class GaussianSplatPage:
     covariance: np.ndarray
     base_cells: np.ndarray
     base_starts: np.ndarray
+    color: np.ndarray | None = None
 
     @property
     def n_rows(self) -> int:

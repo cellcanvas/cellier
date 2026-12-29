@@ -29,7 +29,7 @@ from cellier.render.visuals._gaussian_splat_index import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Sequence
 
     from cellier.render.scheduling import RegistryView
     from cellier.render.visuals._gaussian_splat_plan import (
@@ -59,7 +59,7 @@ def page_instances(page: GaussianSplatPage, channel: int) -> np.ndarray:
         out["cov_a"][:, 0] = c[:, 0]
         out["cov_a"][:, 1] = c[:, 1]
         out["cov_a"][:, 3] = c[:, 2]
-    out["color"] = 255
+    out["color"] = 255 if page.color is None else page.color
     out["channel"] = channel
     return out
 
@@ -204,8 +204,6 @@ class GaussianSplatPool:
     budget_pages : int
         Pages of the GPU budget; the pool is this, or the whole store where
         that is less.
-    on_paint : Callable[[], None] or None
-        Called after what is drawn has changed.
     """
 
     policy = CachePolicy()
@@ -216,7 +214,6 @@ class GaussianSplatPool:
         planner: GaussianSplatPlanner,
         node: GaussianSplatNode,
         budget_pages: int,
-        on_paint: Callable[[], None] | None = None,
     ) -> None:
         self.index = index
         self.planner = planner
@@ -227,7 +224,6 @@ class GaussianSplatPool:
         # One slot more than may be wanted: the scheduler needs a free one
         # while it commits.
         self.n_slots = max(2, min(budget_pages, index.total_pages + 1))
-        self._on_paint = on_paint
         self._device = get_shared().device
         self.buffer = self._device.create_buffer(
             size=self.n_slots * PAGE_BYTES,
@@ -329,7 +325,6 @@ class GaussianSplatPool:
         if plan is None:
             nothing = self._painting(np.full(index.n_cells, -1, np.int64))
             self.node.set_paintings(nothing, nothing)
-            self._painted()
             return
         coarse, target, kept = [], [], []
         for k in range(index.n_levels):
@@ -354,11 +349,6 @@ class GaussianSplatPool:
             "kept": n_kept,
             "complete": int(self.complete),
         }
-        self._painted()
-
-    def _painted(self) -> None:
-        if self._on_paint is not None:
-            self._on_paint()
 
     def _with_kept(self, coarse, target, kept, painted):
         """Paint earlier bricks among the coarse ones, nearest first.
