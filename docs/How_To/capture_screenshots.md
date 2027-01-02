@@ -62,8 +62,8 @@ it computes how many frames the accumulator needs. Each frame leaves
 `log(0.01) / log(1 - blend_weight)` frames -- 44 at the default weight of 0.1,
 7 at 0.5, 228 at 0.02. (Watching the pixels does not work: with ambient
 occlusion on, a few hundred pixels dither forever and the image never becomes
-literally still. `cellier.render._capture.frames_to_settle` records the
-measurements.)
+literally still. `cellier.render._temporal_accumulation.frames_to_settle` records
+the measurements.)
 
 Two knobs follow from that:
 

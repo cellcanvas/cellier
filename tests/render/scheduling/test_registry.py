@@ -85,6 +85,11 @@ def test_view_is_read_only_and_compacted() -> None:
         view.state[0] = 1
 
 
+def _slots(state: np.ndarray) -> np.ndarray:
+    """A slot for each resident record, and none for the others."""
+    return np.where(state == ChunkState.RESIDENT, np.arange(len(state)), -1)
+
+
 def _view(rows: list[tuple[int, int, int, int, int]], complete: bool) -> RegistryView:
     """``(key, state, tier, slice_id, wanted_gen)`` rows, sorted by key."""
     arr = np.array(rows, dtype=np.int64)
@@ -94,7 +99,7 @@ def _view(rows: list[tuple[int, int, int, int, int]], complete: bool) -> Registr
         "tier": arr[:, 2].astype(np.uint8),
         "cls": np.zeros(len(rows), np.uint8),
         "rank": np.zeros(len(rows), np.int32),
-        "slot": np.arange(len(rows), dtype=np.int32),
+        "slot": _slots(arr[:, 1]),
         "slice_id": arr[:, 3].astype(np.int32),
         "wanted_gen": arr[:, 4].astype(np.int32),
     }
@@ -148,7 +153,7 @@ def _view_keeping(rows, complete: bool = False) -> tuple[RegistryView, np.ndarra
         "tier": arr[:, 2].astype(np.uint8),
         "cls": arr[:, 5].astype(np.uint8),
         "rank": np.zeros(len(rows), np.int32),
-        "slot": np.arange(len(rows), dtype=np.int32),
+        "slot": _slots(arr[:, 1]),
         "slice_id": arr[:, 3].astype(np.int32),
         "wanted_gen": arr[:, 4].astype(np.int32),
     }

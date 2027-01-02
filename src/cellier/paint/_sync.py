@@ -99,8 +99,7 @@ class SyncPaintController(AbstractPaintController):
 
     def commit(self) -> None:
         """End the session.  Data is already in the array; just teardown."""
-        self._history._undo_stack.clear()
-        self._history._redo_stack.clear()
+        self._history.clear()
         self._teardown()
 
     def abort(self) -> None:

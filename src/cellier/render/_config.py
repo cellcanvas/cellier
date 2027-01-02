@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from cellier._model import CellierModel
 
 DEFAULT_CAMERA_SETTLE_THRESHOLD_S: float = 0.3
+
+#: When a canvas draws: see ``RenderManagerConfig.update_mode``.
+UpdateMode = Literal["ondemand", "continuous"]
 
 
 class SchedulerConfig(CellierModel):
@@ -342,12 +345,20 @@ class RenderManagerConfig(CellierModel):
         frame.  A canvas draws about every 33 ms, so a value under that
         skips one frame at most.  0 turns the hold off.  Camera input ends
         a hold at once.
+    update_mode : {"ondemand", "continuous"}
+        When canvases draw.  ``"ondemand"`` (the default) draws when
+        something changed, and goes on until temporal accumulation has
+        settled (44 frames at the default ``temporal.blend_weight``), then
+        rests until the next change.  Cellier asks for a frame for every
+        change made through it; after a change it cannot see, such as one
+        made to a pygfx object, call ``CellierController.request_draw``.
+        ``"continuous"`` draws at ``max_fps`` all the time.  Set it live
+        with ``CellierController.set_update_mode``.
     max_fps : float
-        The most frames a second a canvas draws.  rendercanvas applies the
-        cap in continuous mode too, so this is the frame rate of a canvas
-        whose content keeps changing.  Default 30, rendercanvas's own.  A
-        source of new frames at 60 Hz needs 60.  Set it live with
-        ``CellierController.set_max_fps``.
+        The most frames a second a canvas draws, in either ``update_mode``:
+        the frame rate of a canvas whose content keeps changing.  Default
+        30, rendercanvas's own.  A source of new frames at 60 Hz needs 60.
+        Set it live with ``CellierController.set_max_fps``.
 
     Examples
     --------
@@ -372,6 +383,7 @@ class RenderManagerConfig(CellierModel):
         default_factory=AmbientOcclusionConfig
     )
     draw_hold_ms: float = Field(default=50.0, ge=0.0)
+    update_mode: UpdateMode = "ondemand"
     max_fps: float = Field(default=30.0, gt=0.0)
 
     @model_validator(mode="before")

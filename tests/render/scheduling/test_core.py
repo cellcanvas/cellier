@@ -769,6 +769,61 @@ def test_invalidating_residents_requeues_visible_and_deletes_recent() -> None:
     assert residency.lut == {}
 
 
+def _two_loaded(**config):
+    core, clock = _core(max_in_flight=100, **config)
+    store, residency = FakeStore(), FakeResidency(3)  # room for two and no more
+    core.register(1, residency)
+    keys = fine_keys(1, n=2)
+    core.set_desired(desired(1, target=keys, store=store))
+    core.process()
+    _land(core, core.next_reads(), data="old")
+    core.commit_round()
+    return core, clock, store, residency, keys
+
+
+def test_kept_drawn_old_data_stays_until_the_new_data_takes_its_slot() -> None:
+    core, _, store, residency, keys = _two_loaded()
+    before, free = dict(residency.lut_slot), core.free_slots(1)
+
+    core.invalidate(store.id, lambda k: k == keys[0], keep_drawn=True)
+    assert residency.lut_slot == before
+    assert core.free_slots(1) == free
+    assert not core.is_complete(1)
+    assert core.progress(1).resident_target == 1
+
+    (ticket,) = core.next_reads()
+    _land(core, [ticket], data="new")
+    assert residency.slots[before[0, 0]] == (keys[0], "old")
+    core.commit_round()
+    assert residency.slots[before[0, 0]] == (keys[0], "new")
+    assert residency.lut_slot == before
+    assert core.free_slots(1) == free
+    assert core.is_complete(1)
+
+
+def test_kept_drawn_old_data_stays_when_the_read_fails_for_good() -> None:
+    core, _, store, residency, _keys = _two_loaded(retry_max_attempts=1)
+    before = dict(residency.lut_slot)
+    core.invalidate(store.id, keep_drawn=True)
+    for ticket in core.next_reads():
+        assert core.complete_read(ticket, error=OSError()) == ReadOutcome.GAVE_UP
+    assert residency.lut_slot == before
+    assert core.progress(1).failed == 2
+
+
+@pytest.mark.parametrize("how", ["leaves the view", "is invalidated for good"])
+def test_kept_drawn_old_data_goes_when_it(how: str) -> None:
+    core, _, store, residency, _keys = _two_loaded()
+    core.invalidate(store.id, keep_drawn=True)
+    if how == "leaves the view":
+        core.set_desired(desired(1, target=[], store=store))
+        core.process()
+    else:
+        core.invalidate(store.id)
+    assert residency.lut == {}
+    assert len(core.free_slots(1)) == 3
+
+
 def test_invalidation_is_limited_to_the_region_and_the_store() -> None:
     core, _ = _core(max_in_flight=100)
     store, other = FakeStore(), FakeStore()

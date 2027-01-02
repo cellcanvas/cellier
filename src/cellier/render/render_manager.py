@@ -14,7 +14,7 @@ import cellier._qtasyncio_compat  # noqa: F401  (PySide6 task patches)
 from cellier.events._events import ViewRay, _CanvasRawPointerEvent
 from cellier.render._cancellable_reads import CancellableReads
 from cellier.render._clipping import expand_rendered_plane, reduce_clipping_planes
-from cellier.render._config import RenderManagerConfig
+from cellier.render._config import RenderManagerConfig, UpdateMode
 from cellier.render._gpu_lifetime import weak_callback
 from cellier.render._render_planes import expand_rendered_frame, rendered_plane_frame
 from cellier.render._scene_config import VisualRenderConfig
@@ -268,11 +268,26 @@ class RenderManager:
 
     def _request_draw_scene(self, scene_id: UUID | None) -> None:
         """Scheduler callback: data for *scene_id* changed; draw its canvases."""
-        for canvas_id, canvas_scene_id in list(self._canvas_to_scene.items()):
-            if canvas_scene_id == scene_id:
-                canvas_view = self._canvases.get(canvas_id)
-                if canvas_view is not None:
-                    canvas_view.request_draw()
+        # A cache of no scene is drawn nowhere; ``request_draw(None)`` would
+        # draw everything.
+        if scene_id is not None:
+            self.request_draw(scene_id)
+
+    def request_draw(self, scene_id: UUID | None = None) -> None:
+        """Ask the canvases of one scene, or every canvas, to redraw.
+
+        For a change of content: the accumulation history is discarded.
+        `request_frame` is the one that keeps it.
+
+        Parameters
+        ----------
+        scene_id : UUID or None
+            The scene whose canvases redraw.  A scene with no canvas is
+            ignored.  ``None`` (the default) redraws every canvas.
+        """
+        for canvas_id, canvas_view in list(self._canvases.items()):
+            if scene_id is None or self._canvas_to_scene.get(canvas_id) == scene_id:
+                canvas_view.request_draw()
 
     def hold_draws(self, scene_id: UUID) -> None:
         """Let the canvases of *scene_id* keep their picture while a read lands.
@@ -302,7 +317,11 @@ class RenderManager:
             canvas_view.hold_draws(seconds, waiting)
 
     def invalidate_store(
-        self, store_id: UUID, regions: tuple | None = None
+        self,
+        store_id: UUID,
+        regions: tuple | None = None,
+        *,
+        keep_drawn: bool = False,
     ) -> list[int]:
         """Forget GPU data read from a store, where it changed.
 
@@ -315,13 +334,16 @@ class RenderManager:
             The store that changed.
         regions : tuple of DataRegion or None
             Level-0 data regions, as ``StoreChange.regions`` carries them.
+        keep_drawn : bool
+            Leave wanted bricks on the screen until the new ones replace them,
+            instead of leaving holes meanwhile.
 
         Returns
         -------
         list[int]
             The atlases touched.
         """
-        return self._scheduler.invalidate(store_id, regions)
+        return self._scheduler.invalidate(store_id, regions, keep_drawn=keep_drawn)
 
     @property
     def config(self) -> RenderManagerConfig:
@@ -352,22 +374,22 @@ class RenderManager:
     def temporal_enabled(self, value: bool) -> None:
         self._config.temporal.enabled = value
         for canvas in self._canvases.values():
-            canvas._accum_pass.enabled = value
-            # A disabled pass is skipped outright, so its history and frame
-            # count freeze at whatever they held.  Switching back on without
-            # this would blend ``alpha`` of that stale image into the first
-            # frame, with no warm-up, however long the pass was off.
-            canvas.invalidate_accumulation()
+            canvas.set_accumulation_enabled(value)
 
     @property
     def temporal_frame_count(self) -> int | None:
         """Frames accumulated on the least-converged canvas.
 
-        ``None`` when there is no canvas.  The minimum rather than any one
-        canvas's count, so a GUI reading it reports "settled" only once
-        every canvas is.
+        ``None`` when no canvas accumulates: there is none, all are 2D, or
+        accumulation is off.  The minimum rather than any one canvas's
+        count, so a GUI reading it reports "settled" only once every canvas
+        is.
         """
-        counts = [c._accum_pass.frame_count for c in self._canvases.values()]
+        counts = [
+            c._accum_pass.frame_count
+            for c in self._canvases.values()
+            if c._accum_pass.enabled
+        ]
         return min(counts) if counts else None
 
     def reset_temporal_accumulation(self) -> None:
@@ -507,6 +529,12 @@ class RenderManager:
         self._config.max_fps = max_fps
         for canvas_view in self._canvases.values():
             canvas_view.set_max_fps(self._config.max_fps)
+
+    def set_update_mode(self, update_mode: UpdateMode) -> None:
+        """Set ``config.update_mode`` and apply it to every canvas."""
+        self._config.update_mode = update_mode
+        for canvas_view in self._canvases.values():
+            canvas_view.set_update_mode(update_mode)
 
     def set_scene_extent(self, scene_id: UUID, diagonal: float) -> None:
         """Give every canvas of a scene its box diagonal, for the occlusion radius.
@@ -1051,11 +1079,12 @@ class RenderManager:
             ambient_occlusion_enabled=self._config.ambient_occlusion.enabled,
             **canvas_view_kwargs,
         )
+        canvas_view.set_update_mode(self._config.update_mode)
         canvas_view.set_max_fps(self._config.max_fps)
-        # Apply temporal config to the canvas's accumulation pass.
+        # Apply temporal config to the canvas's accumulation pass.  The pass
+        # stays off in 2D whatever the config says.
         canvas_view._accum_pass.blend_weight = self._config.temporal.blend_weight
-        if not self._config.temporal.enabled:
-            canvas_view._accum_pass.enabled = False
+        canvas_view.set_accumulation_enabled(self._config.temporal.enabled)
         # Apply the ambient occlusion config.  The pass stays off in 2D
         # whatever the config says.
         canvas_view.apply_ambient_occlusion_config(self._config.ambient_occlusion)

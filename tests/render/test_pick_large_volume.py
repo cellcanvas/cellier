@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from pygfx.objects._base import id_provider
 
 from cellier.data import ImageMemoryStore, LabelMemoryStore
 from cellier.visuals import (
@@ -29,8 +30,13 @@ from cellier.visuals import (
     MultiscaleLabelRenderConfig,
     MultiscaleLabelsAppearance,
 )
-from tests.render._affine import bind, canvas_view, load, multiscale_store
-from tests.render.test_labels_pick_face import _pick_every_view, _viewer
+from tests.render._affine import bind, canvas_view, load, multiscale_store, render
+from tests.render.test_labels_pick_face import (
+    DIRECTIONS,
+    DISTANCE,
+    _pick_every_view,
+    _viewer,
+)
 
 DISPLAYED = ("z", "y", "x")
 FAMILIES = ("labels", "labels_multiscale", "image", "image_multiscale")
@@ -213,6 +219,29 @@ def test_mip_picks_read_the_block_on_a_long_axis(tmp_path, family, mode, length)
     _run(tmp_path, family, length, render_mode=mode)
 
 
+def _every_pick(renderer) -> np.ndarray:
+    """The ``(z, y, x)`` voxel under every drawn pixel of a multiscale volume."""
+    texture = renderer._blender.get_texture("pick")
+    width, height, _ = texture.size
+    raw = renderer.device.queue.read_texture(
+        {"texture": texture, "mip_level": 0, "origin": (0, 0, 0)},
+        {"offset": 0, "bytes_per_row": 8 * width, "rows_per_image": height},
+        texture.size,
+    )
+    picks = np.frombuffer(raw, np.uint64)
+    ids = picks & np.uint64(2**20 - 1)
+    if not ids.any():  # nothing in view from here
+        return np.empty((0, 3), int)
+    (drawn,) = set(np.unique(ids).tolist()) - {0}
+    layout = id_provider.get_object_from_id(drawn).pick_layout
+    position = picks[ids == drawn] >> np.uint64(20)
+    fields = []
+    for width in layout.widths:
+        fields.append(position & np.uint64(2**width - 1))
+        position = position >> np.uint64(width)
+    return np.floor(layout.decode(np.stack(fields, axis=-1))).astype(int)[:, ::-1]
+
+
 #: The far plane changes the projection in its last bits, and with it the ray
 #: directions, and so the jitter each ray is seeded with.  A ray whose
 #: threshold crossing was the first sample of a new brick began its bisection
@@ -231,3 +260,49 @@ def test_surface_picks_do_not_depend_on_the_far_plane(tmp_path, length):
         (length // 128) * 64 + 64,
         far_planes=FAR_PLANES,
     )
+
+
+#: At a voxel's face the texture can read one voxel while the pick's arithmetic
+#: names the other.  That is 1 to 42 picks in 109,000, which the samples above
+#: mostly miss: one failed in one CI job and passed in the others.  In ``iso``
+#: which pixels it is turns on the far plane (``None`` keeps the fitted one).
+_EVERY_PIXEL_CASES = [
+    *[
+        (mode, n, (None,))
+        for mode in ("mip", "attenuated_mip")
+        for n in (8192, 10000, 16000, 20000, 30000)
+    ],
+    *[("iso", n, (None,)) for n in (8192, 10000, 16000, 20000, 30000)],
+    *[("iso", n, FAR_PLANES) for n in (4096, 12000)],
+]
+
+
+@pytest.mark.parametrize(
+    ("mode", "length", "far_planes"),
+    _EVERY_PIXEL_CASES,
+    ids=lambda value: f"{len(value)}-far" if isinstance(value, tuple) else None,
+)
+def test_the_pick_of_every_pixel_reads_the_block(tmp_path, mode, length, far_planes):
+    viewer = _viewer(DISPLAYED)
+    try:
+        x_centre = None if far_planes == (None,) else (length // 128) * 64 + 64
+        data, centre = _volume(length, np.float32, x_centre)
+        _add(viewer, "image_multiscale", data, tmp_path, mode)
+        load(viewer)
+        camera = canvas_view(viewer).camera
+        near = 1.0 if camera.depth_range is None else camera.depth_range[0]
+        target = centre[::-1]
+        picks = []
+        for far in far_planes:
+            if far is not None:
+                camera.depth_range = (near, float(far))
+            for direction in DIRECTIONS:
+                camera.world.position = tuple(target + DISTANCE * direction)
+                camera.look_at(tuple(target))
+                picks.append(_every_pick(render(viewer)[1]))
+        picks = np.concatenate(picks)
+        assert len(picks) > 50_000
+        wrong = picks[data[tuple(picks.T)] != 1]
+        assert not len(wrong), f"{len(wrong)} of {len(picks)} picks: {wrong[:3]}"
+    finally:
+        viewer.controller.close()

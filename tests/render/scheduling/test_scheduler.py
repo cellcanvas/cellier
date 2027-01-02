@@ -184,6 +184,26 @@ async def test_draws_follow_every_rebuild_outside_a_frame() -> None:
     scheduler.close()
 
 
+def test_a_pass_without_a_loop_draws_and_its_frame_starts_the_reads() -> None:
+    """The frame's commit round is the first thing to run inside a loop."""
+    store = AsyncStore()
+    residency = FakeResidency(32)
+    draws: list[object] = []
+    scheduler = ChunkScheduler(request_draw=draws.append)
+    scheduler.register(1, residency, scene="scene")
+
+    scheduler.pass_([desired(1, target=coarse_keys(), store=store)])
+    assert draws == ["scene"]
+    assert not residency.writes
+
+    async def frame() -> None:
+        scheduler.commit_round("scene")
+        await scheduler.drain()
+
+    asyncio.run(frame())
+    assert _written(residency) == {k: k * 10 for k in coarse_keys()}
+
+
 async def test_superseded_reads_land_and_are_kept() -> None:
     store = AsyncStore(latency=0.02)
     residency = FakeResidency(16)

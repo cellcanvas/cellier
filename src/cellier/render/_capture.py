@@ -21,13 +21,17 @@ makes a capture worth trusting.
 
 from __future__ import annotations
 
-import math
 import struct
 import zlib
 from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
 import numpy as np
+
+from cellier.render._temporal_accumulation import (
+    DEFAULT_RESIDUAL,
+    frames_to_settle,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -39,55 +43,6 @@ if TYPE_CHECKING:
 #: Frame ceiling for ``frames="converged"``.  A request that would need more
 #: raises rather than silently returning an unsettled frame.
 DEFAULT_MAX_FRAMES: int = 64
-
-#: How much of the temporal accumulator's error may remain when
-#: ``frames="converged"`` stops: 0.01 means "within 1% of the settled image".
-DEFAULT_RESIDUAL: float = 0.01
-
-
-def frames_to_settle(blend_weight: float, residual: float = DEFAULT_RESIDUAL) -> int:
-    """Frames the temporal accumulator needs to come within *residual* of settled.
-
-    ``frames="converged"`` computes its frame count from the accumulator's own
-    dynamics instead of watching the pixels, because **measurement showed that
-    watching the pixels does not work**.  Three variants were built and
-    discarded on an isosurface scene with ambient occlusion enabled:
-
-    * *stop when consecutive frames match.*  With AO on, the kernel rotation
-      varies every frame, so the EMA reaches a steady state rather than a fixed
-      point: the frame-to-frame maximum difference plateaus at 3-17 code values
-      **forever** and the test can never pass.
-    * *stop when a high percentile of the difference is small.*  It passes
-      immediately -- the dither touches under 0.1% of channel values (measured
-      p99.9 = 1, mean = 0.003) -- so it hides exactly the noise the
-      accumulation is there to average away.
-    * *compare against the frame from half way back* instead of the previous
-      one.  Same outcome, because the problem is the statistic and not the
-      baseline: at blend weights 0.5, 0.2, 0.1 and 0.02 every variant stopped
-      after 2-4 draws, including the 0.02 case that needs hundreds.
-
-    The accumulator, though, converges geometrically: each frame leaves
-    ``(1 - blend_weight)`` of the error, so reaching *residual* takes
-    ``log(residual) / log(1 - blend_weight)`` frames.  That is exact, needs no
-    tolerance, and -- being a count rather than a measurement -- is identical
-    on every machine.
-
-    Parameters
-    ----------
-    blend_weight : float
-        The accumulator's steady-state weight, in ``(0, 1]``.
-    residual : float
-        Fraction of the initial error still allowed when stopping.
-
-    Returns
-    -------
-    int
-        Frames to draw, at least 1.
-    """
-    if blend_weight >= 1.0:
-        # Every frame replaces the history outright; there is nothing to settle.
-        return 1
-    return max(1, math.ceil(math.log(residual) / math.log(1.0 - blend_weight)))
 
 
 def capture_scene(

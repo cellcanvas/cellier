@@ -4,45 +4,48 @@ This demo paints in 2D into a multiscale labels image.
 
 What happens when you paint
 ---------------------------
-- ``_apply_brush`` stages the new integer label IDs into a tensorstore
-  transaction (RAM only, owned by the WriteBuffer).
-- The paint controller marks the dirty level-0 bricks and writes the
-  values directly into the visual's GPU paint cache + paint LUT via
-  ``controller._patch_painted_tiles_2d`` (internal — called by ``MultiscalePaintController``).
-- The label shader composites the paint cache over the base sample so
-  painted voxels show the correct random color on the very next frame —
-  no slicer round-trip required.
+- The new label IDs are kept in memory, and written into the visual's GPU
+  paint cache.  The label shader draws that cache over the data, so paint is
+  there on the next frame.
+- The old values, for undo, are read from the store meanwhile.  The brush does
+  not wait for them.
 
-Autosave (every 30 seconds, when dirty)
-----------------------------------------
-- The WriteBuffer flushes the current transaction to disk.
-- The pyramid is rebuilt bottom-up for dirty bricks using stride-2
-  decimation — all writes share the same transaction so the whole
-  pyramid is atomic.
-- A fresh WriteBuffer replaces the old one.  Undo history is preserved.
-- The GPU paint textures are cleared and the base cache is evicted +
-  resliced from disk.
+Autosave (every 30 seconds, when there is unsaved paint)
+--------------------------------------------------------
+- A worker thread writes the paint and the coarser levels over it to the store,
+  in one transaction.  You can go on painting; what you paint meanwhile belongs
+  to the next save.
+- The saved bricks are loaded again, and the paint cache is cleared once they
+  are there.  Undo goes on working.
 
 Commit
--------
-Same as autosave, but also clears undo history and tears down the
-session.  After commit the buttons are disabled.
+------
+The same as an autosave, and it ends the session.  ``commit()`` returns at
+once; ``await wait_until_saved()`` returns when the paint is in the store.  If
+the save fails, the session goes on with its paint.
 
 Abort
-------
-Discards the transaction without touching disk.
+-----
+Forgets the paint that has not been saved.
 
 Run with::
 
     uv run scripts/v2/multiscale_paint_labels.py
+
+``--slow 2`` gives a store that takes 2 seconds for each read and write, and
+``--autosave 5`` saves every 5 seconds.
 """
 
 from __future__ import annotations
 
+import argparse
+import asyncio
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
+import tensorstore as ts
 import zarr
 from PySide6 import QtAsyncio
 from PySide6.QtCore import QTimer
@@ -59,7 +62,6 @@ from PySide6.QtWidgets import (
 
 from cellier.controller import CellierController
 from cellier.data import OMEZarrLabelDataStore
-from cellier.scene.dims import CoordinateSystem
 from cellier.visuals import (
     MultiscaleLabelRenderConfig,
     MultiscaleLabelsAppearance,
@@ -111,7 +113,44 @@ def _ensure_demo_ome_zarr(target_dir: Path) -> Path:
     return target_dir
 
 
+class SlowLabelDataStore(OMEZarrLabelDataStore):
+    """A label store that takes ``seconds`` for each read and write of a chunk."""
+
+    def _open_ts_handles(self, context, recheck):
+        handles = super()._open_ts_handles(context, recheck)
+        return [self._slowed(handle) for handle in handles]
+
+    @staticmethod
+    def _slowed(store: ts.TensorStore) -> ts.TensorStore:
+        def read(domain, chunk, _params) -> None:
+            time.sleep(SlowLabelDataStore.seconds)
+            chunk[...] = store[domain].read().result()
+
+        def write(domain, chunk, _params) -> None:
+            time.sleep(SlowLabelDataStore.seconds)
+            store[domain].write(chunk).result()
+
+        return ts.virtual_chunked(
+            read,
+            write,
+            dtype=store.dtype,
+            domain=store.domain,
+            chunk_layout=store.chunk_layout,
+            context=ts.Context({"data_copy_concurrency": {"limit": 64}}),
+        )
+
+
+SlowLabelDataStore.seconds = 0.0
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--slow", type=float, default=0.0, metavar="SECONDS")
+    parser.add_argument("--autosave", type=float, default=30.0, metavar="SECONDS")
+    args = parser.parse_args()
+    SlowLabelDataStore.seconds = args.slow
+    store_type = SlowLabelDataStore if args.slow else OMEZarrLabelDataStore
+
     app = QApplication(sys.argv)
 
     # ── 1. Demo data on disk ────────────────────────────────────────────
@@ -119,7 +158,7 @@ def main() -> None:
     _ensure_demo_ome_zarr(zarr_path)
 
     zarr_uri = f"file://{zarr_path.resolve()}"
-    data_store = OMEZarrLabelDataStore.from_path(zarr_uri, name="labels")
+    data_store = store_type.from_path(zarr_uri, name="labels")
     print(
         f"  Opened label store: levels={data_store.n_levels} dtype={data_store.dtype}"
     )
@@ -128,10 +167,9 @@ def main() -> None:
 
     # ── 2. Controller and 2-D scene ─────────────────────────────────────
     controller = CellierController()
-    cs = CoordinateSystem(name="world", axis_labels=("y", "x"))
     scene = controller.add_scene(
-        dim="2d",
-        coordinate_system=cs,
+        displayed_axes=("y", "x"),
+        coordinate_system=[("y", "space"), ("x", "space")],
         name="paint_scene",
         render_modes={"2d"},
     )
@@ -197,7 +235,7 @@ def main() -> None:
     controller.set_widget_parent(root)
     canvas_widget = controller.add_canvas(scene_id=scene.id)
     canvas_id = controller.get_canvas_ids(scene.id)[0]
-    layout.addWidget(canvas_widget)
+    layout.addWidget(canvas_widget, 1)
     root.resize(700, 750)
 
     # ── 4. Camera fit on first delivery ─────────────────────────────────
@@ -220,7 +258,7 @@ def main() -> None:
         canvas_id=canvas_id,
         brush_value=int(brush_value_spin.value()),
         brush_radius_voxels=float(brush_radius_spin.value()),
-        autosave_interval_s=30.0,
+        autosave_interval_s=args.autosave,
     )
     print(f"  Paint controller: {paint_ctrl!r}")
 
@@ -233,20 +271,40 @@ def main() -> None:
     def _on_undo_clicked() -> None:
         paint_ctrl.undo()
 
-    def _on_commit_clicked() -> None:
-        paint_ctrl.commit()
+    def _show(dialog, text: str) -> None:
+        # A dialog runs the event loop until it is closed.  Opened from inside a
+        # coroutine, it would stop every other task, and so all loading.
+        QTimer.singleShot(0, lambda: dialog(root, "Commit", text))
+
+    async def _tell_when_saved() -> None:
+        try:
+            await paint_ctrl.wait_until_saved()
+        except Exception as error:
+            for button in (commit_btn, abort_btn, undo_btn):
+                button.setEnabled(True)
+            _show(
+                QMessageBox.warning, f"Nothing was saved; the paint is kept.\n\n{error}"
+            )
+            return
         status_timer.stop()
-        QMessageBox.information(
-            root,
-            "Commit",
+        autosave_label.setText("session over")
+        _show(
+            QMessageBox.information,
             f"Paint and pyramid flushed to disk.\n"
             f"All {data_store.n_levels} LOD levels updated.\n\n"
             f"Zoom out to verify painted labels appear at coarser zoom levels.\n\n"
             f"Path: {zarr_path}",
         )
-        commit_btn.setEnabled(False)
-        abort_btn.setEnabled(False)
-        undo_btn.setEnabled(False)
+
+    tasks = set()
+
+    def _on_commit_clicked() -> None:
+        for button in (commit_btn, abort_btn, undo_btn):
+            button.setEnabled(False)
+        paint_ctrl.commit()
+        task = asyncio.get_running_loop().create_task(_tell_when_saved())
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
 
     def _on_abort_clicked() -> None:
         paint_ctrl.abort()
@@ -264,11 +322,13 @@ def main() -> None:
             if paint_ctrl.last_autosave_time
             else "never"
         )
-        if paint_ctrl.last_autosave_time:
-            autosave_label.setText(f"{last_save} ({paint_ctrl.autosave_count} saves)")
+        saving = ", saving" if paint_ctrl.is_saving else ""
+        autosave_label.setText(
+            f"{last_save} ({paint_ctrl.autosave_count} saves{saving})"
+        )
 
     status_timer = QTimer()
-    status_timer.setInterval(5000)
+    status_timer.setInterval(200)
     status_timer.timeout.connect(_print_status)
     status_timer.start()
 
@@ -280,6 +340,7 @@ def main() -> None:
 
     root.show()
     QtAsyncio.run(handle_sigint=True)
+    controller.close()  # waits for a save that is still running
 
 
 if __name__ == "__main__":

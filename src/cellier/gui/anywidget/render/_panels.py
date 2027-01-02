@@ -145,7 +145,7 @@ class AnywidgetTemporalControls(AnywidgetRenderConfigPanel):
     def _describe_convergence(self) -> str:
         count = self._frame_count() if self._frame_count is not None else None
         if count is None:
-            return "no canvas yet"
+            return "not accumulating"
         if count == 0:
             return "restarting"
         if count < _SETTLED_FRAMES:

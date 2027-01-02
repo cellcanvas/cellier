@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from cellier.controller import CellierController
-    from cellier.render._config import RenderManagerConfig
+    from cellier.render._config import RenderManagerConfig, UpdateMode
 
 
 class RenderSettingsMixin:
@@ -46,7 +46,7 @@ class RenderSettingsMixin:
         """
         return self.controller.render_config
 
-    # -- Frame rate -----------------------------------------------------
+    # -- Drawing --------------------------------------------------------
 
     @property
     def max_fps(self) -> float:
@@ -56,6 +56,19 @@ class RenderSettingsMixin:
     @max_fps.setter
     def max_fps(self, value: float) -> None:
         self.controller.set_max_fps(value)
+
+    @property
+    def update_mode(self) -> UpdateMode:
+        """When canvases draw: ``"ondemand"`` (default) or ``"continuous"``.
+
+        ``"ondemand"`` draws when something changed and rests in between.
+        See ``RenderManagerConfig.update_mode``.
+        """
+        return self.controller.render_config.update_mode
+
+    @update_mode.setter
+    def update_mode(self, value: UpdateMode) -> None:
+        self.controller.set_update_mode(value)
 
     # -- Outlines -------------------------------------------------------
 

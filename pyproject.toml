@@ -48,7 +48,9 @@ dependencies = [
     "rendercanvas>=2.7.1,<3",
     "scipy>=1.15.2",
     "superqt>=0.7.2",
-    "tensorstore>=0.1.74",
+    # >=0.1.87: before it, cancelling a read that is just finishing could hang
+    # for good, for instance while a viewer is closed.
+    "tensorstore>=0.1.87",
     "transformnd>=0.9.0",
     "yaozarrs>=0.2",
     "zarr",

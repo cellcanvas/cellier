@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import threading
 import time
 from typing import TYPE_CHECKING
@@ -41,7 +42,7 @@ if TYPE_CHECKING:
     from PySide6.QtWidgets import QWidget
 
     from cellier.events._bus import EventBus
-    from cellier.render._config import AmbientOcclusionConfig
+    from cellier.render._config import AmbientOcclusionConfig, UpdateMode
     from cellier.render._splat_pick import SplatHit
     from cellier.render._splats import SplatNode
     from cellier.render.visuals._canvas_overlay import GFXCanvasOverlay
@@ -51,6 +52,56 @@ if TYPE_CHECKING:
 # camera uniform buffer, the pipeline caches, the upload registry), so canvases
 # on two threads, the sessions of ``marimo run``, must draw one at a time.
 _DRAW_LOCK = threading.RLock()
+
+
+#: Input that may change the picture.  A move counts only with a button held.
+_INPUT_EVENTS = (
+    "pointer_down",
+    "pointer_up",
+    "pointer_move",
+    "wheel",
+    "key_down",
+    "key_up",
+)
+
+
+def _may_change_picture(event_type: str, buttons: Sequence[int]) -> bool:
+    """Whether input of this kind can change the picture.
+
+    A hover (a move with no button held) drives nothing.
+    """
+    if event_type == "pointer_move":
+        return bool(buttons)
+    return event_type in _INPUT_EVENTS
+
+
+def _draw_for_input(canvas: object, event: dict) -> None:
+    """Ask *canvas* for the frame that shows *event*, as the event arrives.
+
+    Called from each canvas class's own ``submit_event``, after the event is
+    queued.  rendercanvas decides at a tick whether to draw, and on a tick
+    without a draw hands over the input only after that.  A request made by an
+    input handler is therefore seen one tick late on a resting on-demand
+    canvas.  Input is also handed over before every draw, so a request made on
+    arrival gives the frame that shows it.
+    """
+    if _may_change_picture(event["event_type"], event.get("buttons", ())):
+        canvas.request_draw()
+
+
+@functools.cache
+def _qt_canvas_class() -> type:
+    """The Qt canvas class; made on first use, as it imports a Qt toolkit."""
+    from rendercanvas.qt import QRenderWidget
+
+    class _CellierQtCanvas(QRenderWidget):
+        """A ``QRenderWidget`` that asks for a frame when input arrives."""
+
+        def submit_event(self, event: dict) -> None:
+            super().submit_event(event)
+            _draw_for_input(self, event)
+
+    return _CellierQtCanvas
 
 
 def _no_draw() -> None:
@@ -202,6 +253,8 @@ class CanvasView:
         # front end; see ``CanvasConnectedEvent``.
         self._connected = False
         self._size = size
+        # When the canvas draws; see ``set_update_mode``.
+        self._update_mode: UpdateMode = "ondemand"
 
         self._canvas = self._create_canvas(parent, gui=gui, size=size)
         self._renderer = CellierRenderer(self._canvas)
@@ -269,12 +322,7 @@ class CanvasView:
             controller.controls.pop("mouse4", None)
         self._renderer.add_event_handler(
             self._on_controller_input,
-            "pointer_down",
-            "pointer_up",
-            "pointer_move",
-            "wheel",
-            "key_down",
-            "key_up",
+            *_INPUT_EVENTS,
         )
 
         # Whether each dim's controller takes input while that dim is shown
@@ -306,9 +354,11 @@ class CanvasView:
         self._fit_view_dir_3d: tuple[float, float, float] = (-1.0, -1.0, -1.0)
         self._fit_up_3d: tuple[float, float, float] = (0.0, 0.0, 1.0)
 
+        # Accumulation is 3D only, as ambient occlusion is, and for the same
+        # reason the configured state is kept apart from that restriction.
+        self._accum_requested: bool = True
         self._accum_pass = TemporalAccumulationPass(alpha=0.2)
-        if dim == "2d":
-            self._accum_pass.enabled = False
+        self._apply_accumulation_enabled()
 
         # Ambient occlusion runs first of all: it darkens the *fill*, and
         # both passes after it must see that fill already darkened.  Ahead
@@ -421,9 +471,7 @@ class CanvasView:
 
             return OffscreenRenderCanvas(size=size or (600, 600), pixel_ratio=1)
         if gui == "qt":
-            from rendercanvas.qt import QRenderWidget
-
-            return QRenderWidget(parent=parent, update_mode="continuous")
+            return _qt_canvas_class()(parent=parent, update_mode=self._update_mode)
         elif gui == "anywidget":
             # rendercanvas's anywidget backend (the older `jupyter` backend is
             # deprecated).  Anywidget canvases are not laid out by a parent;
@@ -463,6 +511,10 @@ class CanvasView:
 
                 _cellier_closing = False
 
+                def submit_event(self, event: dict) -> None:
+                    super().submit_event(event)
+                    _draw_for_input(self, event)
+
                 def _rfb_handle_msg(self, widget, content, buffers) -> None:
                     super()._rfb_handle_msg(widget, content, buffers)
                     # Any inbound message means the browser has mounted this
@@ -496,7 +548,7 @@ class CanvasView:
                     close_aux_widgets(self)
 
             canvas = _CellierAnywidgetCanvas(
-                size=size or (600, 600), update_mode="continuous"
+                size=size or (600, 600), update_mode=self._update_mode
             )
             canvas.set_css_width("100%")
             return canvas
@@ -569,6 +621,10 @@ class CanvasView:
 
     def _on_canvas_resize(self, width: int, height: int) -> None:
         """Emit CanvasSizeChangedEvent; called by both backend resize hooks."""
+        # pygfx does this when it draws, but the scene may be planned for the
+        # new size before that, and the plan reads this camera's frustum.
+        if width > 0 and height > 0:
+            self._camera_3d.set_view_size(width, height)
         if self._event_bus is not None:
             self._event_bus.emit(
                 CanvasSizeChangedEvent(
@@ -689,7 +745,7 @@ class CanvasView:
         carries the visible world extent that level selection needs.  It is
         worked out from the canvas size, as for the 2D camera, and not read
         off the frustum: the frustum only takes the canvas's aspect once a
-        frame has been drawn.
+        frame has been drawn, or the canvas resized.
         """
         cam = self._camera
         # Ahead of the frustum: a positive near plane at a field of view of
@@ -1245,15 +1301,55 @@ class CanvasView:
         """
         if self._gui == "offscreen":
             return
-        self._canvas.set_update_mode("continuous", max_fps=float(max_fps))
+        self._canvas.set_update_mode(self._update_mode, max_fps=float(max_fps))
+
+    def set_update_mode(self, update_mode: UpdateMode) -> None:
+        """Draw only when something changed, or all the time.
+
+        An offscreen canvas draws only when asked, so it ignores this.
+
+        Parameters
+        ----------
+        update_mode : {"ondemand", "continuous"}
+            See ``RenderManagerConfig.update_mode``.
+        """
+        self._update_mode = update_mode
+        if self._gui == "offscreen":
+            return
+        self._canvas.set_update_mode(update_mode)
+        # A picture still settling goes on settling after a switch to
+        # on-demand, where each frame has to be asked for.
+        self.request_frame()
+
+    def set_accumulation_enabled(self, enabled: bool) -> None:
+        """Request temporal accumulation on this canvas.
+
+        Honoured only in 3D.  The request is remembered either way, so a
+        canvas switched to 2D and back returns to the requested state.
+
+        Parameters
+        ----------
+        enabled : bool
+            Whether the caller wants the pass to run.
+        """
+        self._accum_requested = bool(enabled)
+        self._apply_accumulation_enabled()
+        # A disabled pass is skipped outright, so its history and frame
+        # count freeze at whatever they held.  Switching back on without
+        # this would blend ``alpha`` of that stale image into the first
+        # frame, with no warm-up, however long the pass was off.
+        self.invalidate_accumulation()
+
+    def _apply_accumulation_enabled(self) -> None:
+        self._accum_pass.enabled = self._accum_requested and self._dim != "2d"
 
     def request_draw(self) -> None:
         """Request a redraw of the canvas.
 
         Cellier calls this for content changes, so it also invalidates
-        the accumulation history.  Idle and continuous redraws come from
-        the backend's own scheduler and never reach here, which is what
-        lets them keep accumulating.
+        the accumulation history.  Frames that continue the same picture,
+        whether continuous or asked for while it settles, never come
+        through here, which is what lets them keep accumulating.
         """
         self.invalidate_accumulation()
         self._canvas.request_draw(self._draw_frame)
@@ -1262,8 +1358,9 @@ class CanvasView:
         """Ask the canvas for a frame without discarding accumulation.
 
         For a frame whose content did not change: the next step of a camera
-        controller's animation, or the still picture after a camera motion
-        ended.  `request_draw` is the one for content changes.
+        controller's animation, the still picture after a camera motion
+        ended, or the next frame of a picture that is still settling.
+        `request_draw` is the one for content changes.
         """
         if not self._closed:
             self._canvas.request_draw()
@@ -1272,13 +1369,11 @@ class CanvasView:
         """Request a frame for input the camera controller will act on.
 
         With ``auto_update=False`` pygfx no longer requests draws for input.
-        A hover (a move with no button held) drives nothing, so it draws
-        nothing.  Only matters on an on-demand canvas; the Qt and anywidget
-        canvases draw continuously.
+        Only matters on an on-demand canvas.
         """
         if not self._controller.enabled:
             return
-        if event.type == "pointer_move" and not event.buttons:
+        if not _may_change_picture(event.type, getattr(event, "buttons", ())):
             return
         # The camera is about to move: draw it now, whatever is loading.
         self.release_hold()
@@ -1289,8 +1384,9 @@ class CanvasView:
 
         Call after moving the pygfx camera programmatically.  The next draw
         then sees no difference, so the move is not mistaken for camera
-        motion; the caller reports it instead.  The accumulation history is
-        discarded, because the camera really did move.
+        motion; the caller reports it instead.  A camera that did move gets
+        a frame here, with the accumulation history discarded: a scene with
+        nothing to reslice has no other reason to draw.
 
         Returns
         -------
@@ -1303,7 +1399,7 @@ class CanvasView:
         if current == self._last_camera_state:
             return False
         self._last_camera_state = current
-        self.invalidate_accumulation()
+        self.request_draw()
         return True
 
     def _adopt_camera_in_controllers(self) -> None:
@@ -1564,20 +1660,21 @@ class CanvasView:
                 gizmo.cancel_drag()
             self._camera = self._camera_2d
             self._controller = self._controller_2d
-            self._accum_pass.enabled = False
         else:
             self._camera = self._camera_3d
             self._controller = self._controller_3d
-            self._accum_pass.enabled = True
         self._controller.enabled = self._controller_takes_input(new_dim)
         self._dim = new_dim
+        self._apply_accumulation_enabled()
         self._apply_ssao_enabled()
         # Caching the state of the camera we just swapped *to* means the diff
         # in ``_draw_frame`` sees no change, even though the whole view did.
         # And on the way back to 3D the pass has been skipped for the entire
         # 2D excursion, so its history still holds the pre-excursion image.
         self._last_camera_state = self.capture_camera_state()
-        self.invalidate_accumulation()
+        # Asked for here because a scene with nothing to reslice (empty, or
+        # every visual hidden) gets no frame from its data.
+        self.request_draw()
         first_visit = new_dim not in self._fitted
         return first_visit
 
@@ -1884,6 +1981,11 @@ class CanvasView:
             # Fast path — no extra passes; single render call as before.
             self._renderer.render(scene, self._camera)
         frame_time_ms = (time.perf_counter() - t_frame) * 1000.0
+
+        # An on-demand canvas asks for each frame that settles the picture,
+        # then rests.  A capture draws the number of frames it was asked for.
+        if not self.is_capture and not self._accum_pass.settled:
+            self.request_frame()
 
         if self._event_bus is not None:
             self._event_bus.emit(
