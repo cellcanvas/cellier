@@ -13,10 +13,6 @@ in a four-panel orthoviewer: three orthogonal slice planes (XY, XZ, YZ) and one
 3D volume.  A single ``add_image`` call fans the visual out to all four panels.
 The 3D panel renders the volume as an isosurface (``render_mode="iso"``).
 
-Run::
-
-    .venv/bin/python examples/convenience/simple_ortho_viewer.py
-
 Controls
 --------
 2D panels : pan (left-drag), zoom (scroll); slice slider below each canvas

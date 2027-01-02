@@ -11,10 +11,6 @@
 Creates a (200, 200, 200) float32 image from scikit-image blobs, displays it
 with the viridis colormap, and provides a button to toggle between 2D and 3D.
 
-Run::
-
-    .venv/bin/python examples/convenience/simple_image_viewer.py
-
 Controls
 --------
 2D mode : pan (left-drag), zoom (scroll)
