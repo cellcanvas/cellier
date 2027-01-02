@@ -47,7 +47,7 @@ def _():
         Layout,
         OrthoViewer,
         axis_values_from_ortho,
-        display,
+        show_notebook,
     )
     from cellier.convenience.gui import build_ortho_grid_widget
     from cellier.data.image._image_memory_store import ImageMemoryStore
@@ -61,7 +61,7 @@ def _():
         axis_values_from_ortho,
         binary_blobs,
         build_ortho_grid_widget,
-        display,
+        show_notebook,
         np,
     )
 
@@ -109,7 +109,7 @@ def _(axis_values_from_ortho, build_ortho_grid_widget, viewer):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    `display()` resolves the host (Jupyter vs marimo), renders the layout spec,
+    `show_notebook()` resolves the host (Jupyter vs marimo), renders the layout spec,
     presents the result, and arms the first-frame fit + initial reslice.
     It is non-blocking.
     """)
@@ -117,8 +117,8 @@ def _(mo):
 
 
 @app.cell
-def _(Layout, canvas_widgets, display, viewer):
-    display(viewer, Layout(center=canvas_widgets), fit="ready")
+def _(Layout, canvas_widgets, show_notebook, viewer):
+    show_notebook(viewer, Layout(center=canvas_widgets), fit="ready")
     return
 
 

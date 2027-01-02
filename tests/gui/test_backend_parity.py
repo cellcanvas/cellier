@@ -23,6 +23,7 @@ from cellier.data._dataset_info import DatasetInfo, MatrixSection, RowSection
 from cellier.gui._axis_values import ContinuousAxisValues
 from cellier.scene.dims import spatial_axes
 from cellier.visuals import InMemoryImageSingleAppearance
+from tests._terminal_case import TERMINAL
 
 _MESH_POSITIONS = np.array(
     [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=np.float32
@@ -312,12 +313,16 @@ def test_both_front_ends_draw_the_sections_in_declaration_order(qtbot):
     pytest.importorskip("superqt")
     from cellier.gui.anywidget import AnywidgetDatasetInfo
     from cellier.gui.qt import QtDatasetInfo
+    from cellier.gui.terminal._dataset_info import TerminalDatasetInfo
 
     info = _sample_dataset_info()
     qt_labels = QtDatasetInfo.from_info(info).section_labels()
     anywidget_labels = AnywidgetDatasetInfo.from_info(info).section_labels()
 
+    terminal_labels = TerminalDatasetInfo.from_info(info).section_labels()
+
     assert qt_labels == anywidget_labels == _EXPECTED_SECTION_ORDER
+    assert terminal_labels == _EXPECTED_SECTION_ORDER
 
 
 # ---------------------------------------------------------------------------
@@ -522,12 +527,12 @@ def _toggled_to_2d(gui: str):
         panel._editor.toggle()
         displayed, label = (
             tuple(panel._editor.displayed_axes),
-            panel._toggle_button.text(),
+            panel._toggle.label if gui == "terminal" else panel._toggle_button.text(),
         )
     return viewer.scene.dims.selection, displayed, label, centre
 
 
-@pytest.mark.parametrize("gui", ["qt", "anywidget"])
+@pytest.mark.parametrize("gui", ["qt", "anywidget", TERMINAL])
 async def test_the_toggle_hands_the_slicer_a_centred_index(qtbot, gui):
     """Switching a 3D scene to 2D slices the hidden axis at its centre.
 
@@ -548,7 +553,7 @@ async def test_the_toggle_hands_the_slicer_a_centred_index(qtbot, gui):
     assert selection.slice_indices[0] == centre
 
 
-@pytest.mark.parametrize("gui", ["qt", "anywidget"])
+@pytest.mark.parametrize("gui", ["qt", "anywidget", TERMINAL])
 async def test_the_toggle_leaves_the_panel_agreeing_with_the_scene(qtbot, gui):
     """The button and sliders must describe the mode the scene is actually in.
 
@@ -567,7 +572,7 @@ async def test_the_toggle_leaves_the_panel_agreeing_with_the_scene(qtbot, gui):
     assert label == "Switch to 3D"
 
 
-@pytest.mark.parametrize("gui", ["qt", "anywidget"])
+@pytest.mark.parametrize("gui", ["qt", "anywidget", TERMINAL])
 def test_only_a_scene_that_renders_both_ways_offers_a_toggle(qtbot, gui):
     """An ortho panel renders one way, so it must not offer the other.
 
@@ -648,7 +653,7 @@ def _skip_without(gui: str) -> None:
         pytest.importorskip("ipywidgets")
 
 
-@pytest.mark.parametrize("gui", ["qt", "anywidget"])
+@pytest.mark.parametrize("gui", ["qt", "anywidget", TERMINAL])
 async def test_a_toggle_round_trip_returns_to_the_axes_it_left(qtbot, gui):
     """``(x, y)`` -> 3D -> 2D used to come back on ``(y, z)``."""
     _skip_without(gui)
@@ -660,7 +665,7 @@ async def test_a_toggle_round_trip_returns_to_the_axes_it_left(qtbot, gui):
     assert _displayed(viewer) == (0, 1)
 
 
-@pytest.mark.parametrize("gui", ["qt", "anywidget"])
+@pytest.mark.parametrize("gui", ["qt", "anywidget", TERMINAL])
 async def test_the_toggle_returns_to_axes_set_from_code(qtbot, gui):
     """A set the program chose while in 2D is the one the toggle remembers."""
     _skip_without(gui)
@@ -673,7 +678,7 @@ async def test_the_toggle_returns_to_axes_set_from_code(qtbot, gui):
     assert _displayed(viewer) == (2, 0)
 
 
-@pytest.mark.parametrize("gui", ["qt", "anywidget"])
+@pytest.mark.parametrize("gui", ["qt", "anywidget", TERMINAL])
 async def test_the_toggle_remembers_the_3d_axes(qtbot, gui):
     """A 3D set that is not in world order is what the toggle goes back to."""
     _skip_without(gui)
@@ -686,7 +691,7 @@ async def test_the_toggle_remembers_the_3d_axes(qtbot, gui):
     assert _displayed(viewer) == (2, 1, 0)
 
 
-@pytest.mark.parametrize("gui", ["qt", "anywidget"])
+@pytest.mark.parametrize("gui", ["qt", "anywidget", TERMINAL])
 async def test_a_scene_started_in_3d_toggles_to_the_default_2d_axes(qtbot, gui):
     """No 2D set has been shown, so the default is used: the last two."""
     _skip_without(gui)

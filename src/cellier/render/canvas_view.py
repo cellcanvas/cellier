@@ -20,12 +20,17 @@ from cellier.events._events import (
     _CameraControllerEvent,
 )
 from cellier.logging import _CAMERA_LOGGER
-from cellier.render._canvas_listener import SILENT_LISTENER, CanvasListener
+from cellier.render._canvas_listener import (
+    SILENT_LISTENER,
+    CanvasListener,
+    FrameState,
+)
 from cellier.render._cellier_blender import (
     NORMAL_TARGET,
     OUTLINE_ID_TARGET,
     ensure_extra_targets,
 )
+from cellier.render._frame_size import FrameSize
 from cellier.render._outline import OutlinePass
 from cellier.render._pick_buffer import enable_pick_texture_binding
 from cellier.render._renderer import CellierRenderer
@@ -42,7 +47,11 @@ if TYPE_CHECKING:
     from PySide6.QtWidgets import QWidget
 
     from cellier.events._bus import EventBus
-    from cellier.render._config import AmbientOcclusionConfig, UpdateMode
+    from cellier.render._config import (
+        AmbientOcclusionConfig,
+        ReduceCanvasResolutionConfig,
+        UpdateMode,
+    )
     from cellier.render._splat_pick import SplatHit
     from cellier.render._splats import SplatNode
     from cellier.render.visuals._canvas_overlay import GFXCanvasOverlay
@@ -126,6 +135,9 @@ class CanvasView:
         Whether this canvas's camera is in motion, set by the controller's
         camera tracker through ``RenderManager.set_camera_moving``.  Read by
         per-frame draw choices (a visual that draws coarse during motion).
+    dims_scrubbing : bool
+        Whether a dims slider of this canvas's scene is being dragged, set
+        through ``RenderManager.set_dims_scrubbing``.
 
     Parameters
     ----------
@@ -151,7 +163,7 @@ class CanvasView:
         The bus the canvas reports camera changes, resizes and pointer
         events on.  ``None`` (the default) reports nothing; a controller
         passes its own.
-    gui : {"qt", "anywidget", "offscreen"}
+    gui : {"qt", "anywidget", "terminal", "offscreen"}
         Which backend draws the canvas: a ``QRenderWidget``, an
         ``AnywidgetRenderCanvas`` for notebooks, or an
         ``OffscreenRenderCanvas`` with no window.  Default ``"qt"``.
@@ -198,6 +210,8 @@ class CanvasView:
         self._dim = dim
         self._event_bus: EventBus | None = event_bus
         self._camera_dirty: bool = False
+        #: What the frame last drawn is; see ``CanvasListener.frame_state``.
+        self._frame_state: FrameState = "changing"
         # Set by ``invalidate_accumulation``; consumed at the top of
         # ``_draw_frame``.  A flag rather than a direct ``reset()`` so the
         # discard is guaranteed to land *before* the next render rather
@@ -228,6 +242,11 @@ class CanvasView:
 
         self._canvas = self._create_canvas(parent, gui=gui, size=size)
         self._renderer = CellierRenderer(self._canvas)
+        self._frame_size = FrameSize(self._canvas, self._renderer)
+        # When to draw with fewer pixels, and whether a slider of the scene is
+        # being dragged; see ``_moving_pixel_ratio``.
+        self._reduce_resolution: ReduceCanvasResolutionConfig | None = None
+        self.dims_scrubbing: bool = False
 
         # The pick texture ships without TEXTURE_BINDING, and its usage can
         # only be raised before the first draw -- so the grant happens here
@@ -270,6 +289,7 @@ class CanvasView:
                 on_input=self._on_canvas_input,
                 on_resize=self._on_canvas_resize,
                 on_connected=self._on_canvas_connected,
+                frame_state=lambda: self._frame_state,
             )
 
         # Both camera/controller pairs are created upfront so toggling only
@@ -415,8 +435,8 @@ class CanvasView:
             the anywidget backend (notebook canvases are not laid out by a
             Qt parent).
         gui : str
-            Which GUI toolkit to target: ``"qt"``, ``"anywidget"`` or
-            ``"offscreen"``.
+            Which GUI toolkit to target: ``"qt"``, ``"anywidget"``,
+            ``"terminal"`` or ``"offscreen"``.
         size : tuple[int, int] or None
             Initial CSS pixel size for the anywidget canvas, or the exact
             framebuffer size for the offscreen canvas.  Defaults to
@@ -427,13 +447,14 @@ class CanvasView:
         -------
         object
             The render canvas widget (a ``QRenderWidget`` for ``"qt"``, an
-            ``AnywidgetRenderCanvas`` for ``"anywidget"``, or an
+            ``AnywidgetRenderCanvas`` for ``"anywidget"``, a
+            ``TextualTerminalRenderCanvas`` for ``"terminal"``, or an
             ``OffscreenRenderCanvas`` for ``"offscreen"``).
 
         Raises
         ------
         ValueError
-            If *gui* is not ``"qt"``, ``"anywidget"`` or ``"offscreen"``.
+            If *gui* is not one of them.
         """
         if gui == "offscreen":
             # No window, no scheduler, no event loop: ``canvas.draw()`` runs
@@ -473,8 +494,14 @@ class CanvasView:
             )
             canvas.set_css_width("100%")
             return canvas
+        elif gui == "terminal":
+            # Like a notebook canvas, it is sized by where it is shown.
+            from cellier.gui.terminal._canvas import TextualTerminalRenderCanvas
+
+            return TextualTerminalRenderCanvas(update_mode=self._update_mode)
         raise ValueError(
-            f"Unknown gui {gui!r}. Expected 'qt', 'anywidget' or 'offscreen'."
+            f"Unknown gui {gui!r}. Expected 'qt', 'anywidget', 'terminal' or "
+            "'offscreen'."
         )
 
     def _on_canvas_input(self, event: dict) -> None:
@@ -507,6 +534,14 @@ class CanvasView:
                     gui=self._gui,
                 )
             )
+
+    def front_end_closed(self) -> None:
+        """Record that the window, cell or pane this canvas was in is gone.
+
+        The canvas itself stays.  Shown again, it reports a live front end
+        once more.
+        """
+        self._connected = False
 
     @property
     def connected(self) -> bool:
@@ -1766,6 +1801,44 @@ class CanvasView:
         finally:
             self._drawing = False
 
+    @property
+    def full_physical_size(self) -> tuple[int, int]:
+        """The canvas's size in pixels at rest, also while it draws with fewer."""
+        return self._frame_size.full
+
+    def set_reduce_resolution(self, config: ReduceCanvasResolutionConfig) -> None:
+        """Draw with fewer pixels during the motions *config* turns on.
+
+        A capture ignores it.
+
+        Parameters
+        ----------
+        config : ReduceCanvasResolutionConfig
+            Read before every frame, so a field set on it later takes effect.
+        """
+        self._reduce_resolution = config
+
+    def _moving_pixel_ratio(self) -> float | None:
+        """The most pixels per point for the next frame, or ``None`` for all."""
+        config = self._reduce_resolution
+        if config is None or self.is_capture:
+            return None
+        camera = config.camera_2d if self._dim == "2d" else config.camera_3d
+        if (self.camera_moving and camera) or (self.dims_scrubbing and config.dims):
+            return config.pixel_ratio
+        return None
+
+    def _describe_frame(self) -> FrameState:
+        """What the frame that was just rendered is."""
+        accumulation = self._accum_pass
+        if not accumulation.enabled or accumulation.frame_count <= 1:
+            return "changing"
+        # While something moves, a picture that could not get better is still
+        # followed by another: the one at the end of the motion.
+        if accumulation.settled and not (self.camera_moving or self.dims_scrubbing):
+            return "settled"
+        return "settling"
+
     def _draw_frame_inner(self) -> None:
         # Content changed since the last frame: the history is of a picture
         # that no longer applies.  Ahead of the render, so the stale blend
@@ -1841,6 +1914,8 @@ class CanvasView:
             self._visual_lut_sync_fn()
 
         self._renderer.camera_moving = self.camera_moving and not self.is_capture
+        if self._frame_size.apply(self._moving_pixel_ratio()):
+            self._accum_pass.reset()
         scene = self._get_scene_fn(self._scene_id)
 
         # Plane gizmos are drawn in 3D only, after the scene and before the
@@ -1873,6 +1948,8 @@ class CanvasView:
             # Fast path — no extra passes; single render call as before.
             self._renderer.render(scene, self._camera)
         frame_time_ms = (time.perf_counter() - t_frame) * 1000.0
+
+        self._frame_state = self._describe_frame()
 
         # An on-demand canvas asks for each frame that settles the picture,
         # then rests.  A capture draws the number of frames it was asked for.

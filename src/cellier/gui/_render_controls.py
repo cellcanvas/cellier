@@ -327,11 +327,49 @@ _TEMPORAL_CONTROLS: tuple[RenderControl, ...] = (
 )
 
 
+_REDUCE_RESOLUTION_CONTROLS: tuple[RenderControl, ...] = (
+    RenderControl(
+        "camera_3d",
+        "While moving the 3D camera",
+        "bool",
+        tooltip=(
+            "Draws the canvas with fewer pixels while orbiting, panning or "
+            "zooming, and in full again at rest.  The data resolution does "
+            "not change."
+        ),
+    ),
+    RenderControl(
+        "camera_2d",
+        "While moving the 2D camera",
+        "bool",
+        tooltip="The same while panning or zooming in 2D.",
+    ),
+    RenderControl(
+        "dims",
+        "While dragging a slider",
+        "bool",
+        tooltip="The same while a dims slider is dragged.",
+    ),
+    RenderControl(
+        "pixel_ratio",
+        "Pixels per point",
+        "float",
+        0.25,
+        2.0,
+        tooltip=(
+            "The most pixels per logical point while moving, along each "
+            "side.  A canvas that already has fewer keeps what it has."
+        ),
+    ),
+)
+
+
 #: Every render-settings control, by config section.
 RENDER_CONTROLS: dict[str, tuple[RenderControl, ...]] = {
     "ambient_occlusion": _SSAO_CONTROLS,
     "outline": _OUTLINE_CONTROLS,
     "temporal": _TEMPORAL_CONTROLS,
+    "reduce_canvas_resolution_while_moving": _REDUCE_RESOLUTION_CONTROLS,
 }
 
 
@@ -341,6 +379,7 @@ RENDER_SECTION_TITLES: dict[str, str] = {
     "ambient_occlusion": "Ambient occlusion",
     "outline": "Outlines",
     "temporal": "Temporal accumulation",
+    "reduce_canvas_resolution_while_moving": "Fewer pixels while moving",
 }
 
 

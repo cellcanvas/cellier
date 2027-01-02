@@ -356,9 +356,9 @@ APPEARANCE_FIELD_WIDGETS: dict[str, tuple[str, str]] = {
 }
 """Control kind -> (field-class stem, group title), for the single-field controls.
 
-The one place a control kind is tied to the classes that serve it.  Both
-renderers resolve a widget from this by prefixing the stem with ``Qt`` or
-``Anywidget``, which is what lets 22 field classes reach the dock through one
+The one place a control kind is tied to the classes that serve it.  Every
+renderer resolves a widget from this by prefixing the stem with ``Qt``,
+``Anywidget`` or ``Terminal``, which is what lets 22 field classes reach the dock through one
 generic builder instead of 22 dispatch entries per toolkit.
 
 The title is here rather than derived from the field name because it is the
@@ -373,7 +373,9 @@ design and keep their bespoke builders.
 
 
 def field_widget_class(kind: str, toolkit: str) -> type:
-    """Return the layer-3 class serving *kind* on *toolkit* (``qt``/``anywidget``).
+    """Return the layer-3 class serving *kind* on *toolkit*.
+
+    *toolkit* is ``"qt"``, ``"anywidget"`` or ``"terminal"``.
 
     Raises ``KeyError`` for a kind with no single-field control, which is the
     renderer's cue to fall back to its bespoke builder table, and ``ValueError`` for an
@@ -388,4 +390,10 @@ def field_widget_class(kind: str, toolkit: str) -> type:
         import cellier.gui.anywidget.visuals as module
 
         return getattr(module, f"Anywidget{stem}")
-    raise ValueError(f"Unknown toolkit {toolkit!r}. Expected 'qt' or 'anywidget'.")
+    if toolkit == "terminal":
+        import cellier.gui.terminal.visuals as module
+
+        return getattr(module, f"Terminal{stem}")
+    raise ValueError(
+        f"Unknown toolkit {toolkit!r}. Expected 'qt', 'anywidget' or 'terminal'."
+    )

@@ -25,6 +25,7 @@ from cellier.visuals import (
     MultiscaleMeshVisual,
 )
 from tests._meshes import uv_sphere
+from tests._terminal_case import TERMINAL, edit_row
 
 if TYPE_CHECKING:
     from cellier.events import LodConfigChangedEvent
@@ -43,7 +44,7 @@ def _own_qt_controls(qtbot):
 
 
 def _owned(control):
-    if not hasattr(control, "comm"):
+    if type(control).__name__.startswith("Qt"):
         _QTBOT[-1].addWidget(control.widget)
     return control
 
@@ -63,6 +64,10 @@ def _make(toolkit, visual_ids, lod):
         from cellier.gui.qt.visuals import QtLodConfigControls
 
         return _owned(QtLodConfigControls(visual_ids, lod=lod.model_dump()))
+    if toolkit == "terminal":
+        from cellier.gui.terminal.visuals import TerminalLodConfigControls
+
+        return TerminalLodConfigControls(visual_ids, lod=lod.model_dump())
     from cellier.gui.anywidget.visuals import AnywidgetLodConfigControls
 
     return AnywidgetLodConfigControls(visual_ids, lod=lod.model_dump())
@@ -70,13 +75,17 @@ def _make(toolkit, visual_ids, lod):
 
 def _user_edit(widget, field, value) -> None:
     """Change one control as a user would."""
-    if hasattr(widget, "input"):  # Qt
+    if type(widget).__name__.startswith("Terminal"):
+        edit_row(widget.input(field), value)
+    elif hasattr(widget, "input"):  # Qt
         widget.input(field).setCurrentText(value)
     else:  # anywidget: what the front end sets, a fresh serial per edit
         widget.edit = {"field": field, "value": value, "serial": next(_SERIALS)}
 
 
 def _shown(widget) -> dict:
+    if type(widget).__name__.startswith("Terminal"):
+        return {name: widget.input(name).value for name in _ROWS}
     if hasattr(widget, "input"):
         return {name: widget.input(name).currentText() for name in _ROWS}
     return dict(widget.config)
@@ -105,7 +114,7 @@ def test_the_rows_are_read_off_the_model():
     assert all(field.choices == ("coarse", "full") for field in fields.values())
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_it_shows_the_config_and_edits_it(controller, toolkit):
     visual = _add_mesh(controller, lod=GeometryLodConfig(dims_drag_draw="full"))
     widget = _make(toolkit, [visual.id], visual.lod)
@@ -159,7 +168,7 @@ def test_assigning_the_config_on_the_model_is_announced(controller):
     assert _shown(widget)["camera_motion"] == "full"
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_a_refused_edit_shows_the_config_again_and_why(controller, toolkit):
     visual = _add_mesh(controller)
     widget = _make(toolkit, [visual.id], visual.lod)
@@ -249,16 +258,21 @@ def test_a_mesh_panel_offers_the_fetch_status_when_asked(controller):
     assert spec.values == {"levels": True}
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_the_builders_make_both_controls(controller, toolkit):
     from cellier.convenience import LoadingIndicator, MeshLodControl
     from cellier.convenience.gui._appearance_widgets import ANYWIDGET_BUILDERS
     from cellier.convenience.gui._appearance_widgets_qt import QT_BUILDERS
+    from cellier.convenience.gui._appearance_widgets_terminal import TERMINAL_BUILDERS
     from cellier.convenience.layout._shared import appearance_specs
 
     visual = _add_mesh(controller)
     config = [MeshLodControl(), LoadingIndicator()]
-    builders = QT_BUILDERS if toolkit == "qt" else ANYWIDGET_BUILDERS
+    builders = {
+        "qt": QT_BUILDERS,
+        "anywidget": ANYWIDGET_BUILDERS,
+        "terminal": TERMINAL_BUILDERS,
+    }[toolkit]
     built = {
         spec.kind: _owned(builders[spec.kind](spec, [visual.id], controller))
         for spec in appearance_specs(visual, config).specs

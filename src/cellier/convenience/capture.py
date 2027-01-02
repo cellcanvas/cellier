@@ -13,7 +13,7 @@ Usage:
 where ``<target>`` is either
 
 * a **Python file exposing** ``build()`` returning a ``Viewer`` or
-  ``OrthoViewer`` (already populated; it must not call ``launch``/``show``), or
+  ``OrthoViewer`` (already populated; it must not show the viewer), or
 * a **viewer file** written by ``Viewer.to_file`` / ``OrthoViewer.to_file``.
 
 For example:
@@ -88,8 +88,8 @@ def _viewer_from_script(target: Path) -> object:
     if build is None:
         raise SystemExit(
             f"{target} defines no build(). Add a build() returning a populated "
-            "Viewer or OrthoViewer -- and do not call launch()/show() in it, "
-            "which would block waiting for a window."
+            "Viewer or OrthoViewer -- and do not show it there: run_qt() "
+            "would wait for a window to be closed."
         )
     return build()
 

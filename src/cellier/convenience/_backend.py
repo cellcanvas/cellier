@@ -6,10 +6,8 @@ presented".  The split is what lets one anywidget backend serve two hosts,
 Jupyter and marimo, and it is what lets the layout walk in
 `cellier.convenience.layout._walk` be written once.
 
-Deliberately **not** a registry.  There are exactly two backends, named here
-and looked up through `backend_for`; a third would be three more lines,
-and designing a plugin interface from two similar cases would bake in
-assumptions neither has tested.
+Deliberately **not** a registry.  There are three backends, named here and
+looked up through `backend_for`.
 
 Not every ``gui`` value has a backend: ``gui="offscreen"`` is headless capture
 with no widgets at all, and `backend_for` refuses it by name rather than
@@ -147,6 +145,7 @@ class _QtBackend:
         from cellier.gui.qt.render import (
             QtAmbientOcclusionControls,
             QtOutlineControls,
+            QtReduceResolutionControls,
             QtTemporalControls,
         )
 
@@ -154,6 +153,7 @@ class _QtBackend:
             "outline": QtOutlineControls,
             "ambient_occlusion": QtAmbientOcclusionControls,
             "temporal": QtTemporalControls,
+            "reduce_canvas_resolution_while_moving": QtReduceResolutionControls,
         }
         return panel_types[section](config, **kwargs)
 
@@ -221,6 +221,7 @@ class _AnywidgetBackend:
         from cellier.gui.anywidget.render import (
             AnywidgetAmbientOcclusionControls,
             AnywidgetOutlineControls,
+            AnywidgetReduceResolutionControls,
             AnywidgetTemporalControls,
         )
 
@@ -228,6 +229,9 @@ class _AnywidgetBackend:
             "outline": AnywidgetOutlineControls,
             "ambient_occlusion": AnywidgetAmbientOcclusionControls,
             "temporal": AnywidgetTemporalControls,
+            "reduce_canvas_resolution_while_moving": (
+                AnywidgetReduceResolutionControls
+            ),
         }
         return panel_types[section](config, **kwargs)
 
@@ -236,20 +240,110 @@ class _AnywidgetBackend:
         from cellier.convenience.gui._canvas import AnywidgetCanvasView
         from cellier.gui.anywidget._dims_panel import AnywidgetDimsPanel
 
-        dims = AnywidgetDimsPanel.from_scene(scene, axis_values)
+        def make_dims(toggle_axes: tuple | None = None) -> AnywidgetDimsPanel:
+            return AnywidgetDimsPanel.from_scene(
+                scene, axis_values, toggle_axes=toggle_axes
+            )
+
         return AnywidgetCanvasView(
             canvas=canvas_view.widget,
-            dims=dims,
+            dims=make_dims(),
             canvas_size=kwargs.get("canvas_size") or (600, 600),
+            canvas_view=canvas_view,
+            make_dims=make_dims,
+        )
+
+
+class _TerminalBackend:
+    """Textual widget classes."""
+
+    name = "terminal"
+
+    @property
+    def builders(self) -> dict[str, ControlBuilder]:
+        from cellier.convenience.gui._appearance_widgets_terminal import (
+            TERMINAL_BUILDERS,
+        )
+
+        return TERMINAL_BUILDERS
+
+    def field_widget(self, spec: ControlSpec, visual_ids: list) -> WidgetView:
+        from cellier.gui._appearance_fields import field_widget_class
+
+        widget_class = field_widget_class(spec.kind, "terminal")
+        kwargs: dict[str, Any] = {"initial_value": spec.values["initial_value"]}
+        if "choices" in spec.values:
+            kwargs["choices"] = spec.values["choices"]
+        return widget_class(visual_ids, **kwargs)
+
+    def target_selector(
+        self, labels: list[str], index: int = 0, *, title: str = "Visual"
+    ) -> object:
+        from cellier.gui.terminal._target_selector import TerminalTargetSelector
+
+        return TerminalTargetSelector(labels, index, title=title)
+
+    def collapsible_section(
+        self, title: str, widgets: list, *, expanded: bool = False
+    ) -> object:
+        from cellier.gui.terminal._collapsible_section import (
+            TerminalCollapsibleSection,
+        )
+
+        return TerminalCollapsibleSection(title, widgets, expanded=expanded)
+
+    def overlay_field_widget(self, spec: ControlSpec, overlay_ids: list) -> WidgetView:
+        """Build one overlay control from ``OVERLAY_FIELD_WIDGETS``."""
+        from cellier.gui._overlay_fields import overlay_field_widget_class
+
+        widget_class = overlay_field_widget_class(spec.kind, "terminal")
+        kwargs: dict[str, Any] = {"initial_value": spec.values["initial_value"]}
+        if "choices" in spec.values:
+            kwargs["choices"] = spec.values["choices"]
+        return widget_class(overlay_ids, **kwargs)
+
+    def render_panel(self, section: str, config: Any, **kwargs) -> WidgetView:
+        from cellier.gui.terminal.render import (
+            TerminalAmbientOcclusionControls,
+            TerminalOutlineControls,
+            TerminalReduceResolutionControls,
+            TerminalTemporalControls,
+        )
+
+        panel_types = {
+            "outline": TerminalOutlineControls,
+            "ambient_occlusion": TerminalAmbientOcclusionControls,
+            "temporal": TerminalTemporalControls,
+            "reduce_canvas_resolution_while_moving": TerminalReduceResolutionControls,
+        }
+        return panel_types[section](config, **kwargs)
+
+    def canvas_view(self, scene, canvas_view, axis_values: dict, **kwargs) -> object:
+        """Build the canvas and its dims control.
+
+        ``canvas_size`` is accepted and ignored: the layout sizes the canvas.
+        """
+        from cellier.convenience.gui._canvas import TerminalCanvasView
+        from cellier.gui.terminal._dims_panel import TerminalDimsControl
+
+        def make_dims(toggle_axes: tuple | None = None) -> TerminalDimsControl:
+            return TerminalDimsControl.from_scene(
+                scene, axis_values, toggle_axes=toggle_axes
+            )
+
+        return TerminalCanvasView(
+            canvas_view=canvas_view, dims=make_dims(), make_dims=make_dims
         )
 
 
 QT_BACKEND = _QtBackend()
 ANYWIDGET_BACKEND = _AnywidgetBackend()
+TERMINAL_BACKEND = _TerminalBackend()
 
 _BACKENDS: dict[str, GuiBackend] = {
     QT_BACKEND.name: QT_BACKEND,
     ANYWIDGET_BACKEND.name: ANYWIDGET_BACKEND,
+    TERMINAL_BACKEND.name: TERMINAL_BACKEND,
 }
 
 

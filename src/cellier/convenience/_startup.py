@@ -33,15 +33,14 @@ class StartupState(str, Enum):
     ``OrthoViewer``).  A scene goes ``IDLE`` -> ``WAITING_FOR_CANVAS`` ->
     ``WAITING_FOR_FRAME`` -> ``LOADING`` -> ``READY``, or ends in
     ``STALLED`` when it makes no progress within the stall window: 30 s by
-    default, set with ``display(..., stall_timeout=)``.  ``run``, ``launch``
-    and ``show`` always use the default.
+    default, set with the ``stall_timeout`` of the function that shows it.
 
     Ordered: a viewer's aggregate state is the least-advanced of its scenes,
     so one stuck panel is never hidden behind three finished ones.
     """
 
     IDLE = "idle"
-    """Nothing armed yet -- ``display``/``launch`` has not run."""
+    """Nothing armed yet -- the viewer has not been shown."""
 
     WAITING_FOR_CANVAS = "waiting_for_canvas"
     """Armed, waiting for the front end to report the canvas is live.
@@ -86,7 +85,7 @@ _ORDER = [
 class StartupTracker:
     """Per-scene startup state, plus the callbacks that observe it.
 
-    One per viewer, created when ``display``/``launch`` arms startup.  Every
+    One per time a viewer is shown.  Every
     transition is recorded against a scene key, so an ``OrthoViewer`` with one
     stuck panel reports which panel rather than just "not ready".
     """
@@ -100,6 +99,7 @@ class StartupTracker:
         self._progress_callbacks: list[Callable[[int, int], None]] = []
         self._stalled_callbacks: list[Callable[[dict], None]] = []
         self._canvas_ids: dict[str, UUID] = {}
+        self._cancel_callbacks: list[Callable[[], None]] = []
 
     # ── reading ──────────────────────────────────────────────────────────────
 
@@ -138,6 +138,22 @@ class StartupTracker:
             f"{key}={value.value}" for key, value in sorted(self.scene_states.items())
         )
         return f"{self.state.value} ({ready}/{total} scenes ready) [{detail}]"
+
+    # ── ending early ─────────────────────────────────────────────────────────
+
+    def on_cancel(self, callback: Callable[[], None]) -> None:
+        """Run *callback* in `cancel`; it must do nothing once startup is done."""
+        self._cancel_callbacks.append(callback)
+
+    def cancel(self) -> None:
+        """Stop waiting: the viewer was closed.  No ``on_ready`` follows.
+
+        Callbacks registered with ``viewer.on_ready`` stay registered for the
+        next time the viewer is shown.
+        """
+        callbacks, self._cancel_callbacks = self._cancel_callbacks, []
+        for callback in callbacks:
+            callback()
 
     # ── writing ──────────────────────────────────────────────────────────────
 
@@ -231,8 +247,8 @@ def started_tracker(viewer: Any, hook: str) -> StartupTracker:
     tracker = getattr(viewer, "_startup", None)
     if tracker is None:
         raise RuntimeError(
-            f"{hook} requires a started viewer; call it after "
-            "display()/launch()/show()."
+            f"{hook} requires a started viewer; call it after run_qt(), "
+            "show_qt() or show_notebook()."
         )
     return tracker
 

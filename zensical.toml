@@ -68,6 +68,7 @@ nav = [
         { "Project a slab" = "How_To/slab_projection.md" },
         { "Rotate, shear and drift data" = "How_To/affine_transforms.md" },
         { "Set the orientation of the 3D camera" = "How_To/camera_fit_orientation.md" },
+        { "Show a viewer in a terminal" = "How_To/terminal_viewer.md" },
     ] },
     { "API Reference" = [
         { "Convenience" = "api/convenience.md" },

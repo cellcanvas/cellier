@@ -29,7 +29,7 @@ from cellier.convenience import (
     OrthoClippingControls,
     OrthoViewer,
     axis_values_from_ortho,
-    run,
+    run_qt,
 )
 from cellier.convenience.gui import build_ortho_grid_widget
 from cellier.data import ImageMemoryStore, LabelMemoryStore
@@ -125,4 +125,4 @@ layout = Layout(
 )
 
 if __name__ == "__main__":
-    run(viewer, layout, fit="ready")
+    run_qt(viewer, layout, fit="ready")

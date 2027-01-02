@@ -13,6 +13,7 @@ import pytest
 
 from cellier.events import LoadingProgress, ResliceProgressEvent
 from cellier.gui._loading import indicator_state, sum_progress
+from tests._terminal_case import TERMINAL
 from tests.render.conftest import drain_loading
 from tests.render.scheduling.test_backstop_integration import _add, _Gate, _until
 
@@ -114,6 +115,10 @@ def _make(toolkit, visual_ids, controller):
         from cellier.gui.qt.visuals import QtLoadingIndicator
 
         return QtLoadingIndicator(visual_ids, initial=initial)
+    if toolkit == "terminal":
+        from cellier.gui.terminal.visuals import TerminalLoadingIndicator
+
+        return TerminalLoadingIndicator(visual_ids, initial=initial)
     from cellier.gui.anywidget.visuals import AnywidgetLoadingIndicator
 
     return AnywidgetLoadingIndicator(visual_ids, initial=initial)
@@ -123,7 +128,7 @@ def _shown(widget) -> str:
     return widget.text
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 async def test_the_indicator_follows_a_load(
     controller, multiscale_image_store, monkeypatch, toolkit
 ):

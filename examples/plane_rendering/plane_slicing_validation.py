@@ -41,7 +41,7 @@ from cellier.convenience import (
     RenderPlanesControl,
     Viewer,
     axis_values_from_viewer,
-    run,
+    run_qt,
 )
 from cellier.convenience.gui import build_canvas_widget
 from cellier.data import PointsMemoryStore
@@ -418,4 +418,4 @@ for source, target in (
     )
 
 if __name__ == "__main__":
-    run(viewer, layout, fit="ready")
+    run_qt(viewer, layout, fit="ready")

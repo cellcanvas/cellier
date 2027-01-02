@@ -1,8 +1,8 @@
 """Tests for ``cellier.convenience._launch`` orchestration.
 
 ``_init_view`` is pure controller-orchestration, so it is exercised with a stub
-controller/viewer and no Qt event loop. ``run`` dispatch and ``DisplayHandle``
-teardown are likewise driven with stubs.
+controller/viewer and no Qt event loop. The notebook handle is likewise driven
+with stubs.  Showing real viewers is in ``test_show_again.py``.
 """
 
 from __future__ import annotations
@@ -10,11 +10,20 @@ from __future__ import annotations
 from types import SimpleNamespace
 from uuid import uuid4
 
-import pytest
-
-from cellier.convenience import _launch
-from cellier.convenience._launch import DisplayHandle, _init_view, run
+from cellier.convenience._launch import NotebookViewerHandle, _init_view
 from cellier.convenience._startup import on_viewer_ready
+
+
+def _handle(undo=lambda: None):
+    """A subscription handle whose ``unsubscribe`` can be called twice."""
+    done: list = []
+
+    def unsubscribe():
+        if not done:
+            done.append(True)
+            undo()
+
+    return SimpleNamespace(unsubscribe=unsubscribe)
 
 
 class StubController:
@@ -22,6 +31,7 @@ class StubController:
 
     def __init__(self, canvas_ids_map=None):
         self._id = uuid4()
+        self._close_callbacks: list = []
         self.camera_reslice_enabled = True
         self._canvas_ids = canvas_ids_map or {}
         self.fit_calls: list = []
@@ -45,15 +55,18 @@ class StubController:
     def on_scene_ready(self, scene_id, callback, owner_id=None):
         self.reslice_calls.append(scene_id)
         callback()
+        return _handle()
 
     def on_scene_removed(self, scene_id, callback, owner_id=None):
-        return SimpleNamespace(unsubscribe=lambda: None)
+        return _handle()
 
     def on_canvas_first_frame(self, canvas_id, cb, owner_id=None):
         self._first_frame_cbs.append(cb)
+        return _handle(lambda: self._first_frame_cbs.remove(cb))
 
     def on_canvas_connected(self, canvas_id, cb, owner_id=None):
         self._connected_cbs.append(cb)
+        return _handle(lambda: self._connected_cbs.remove(cb))
 
     def fire_connected(self):
         """Simulate the front end reporting the canvas live."""
@@ -298,90 +311,101 @@ def test_empty_scene_list_fires_startup_immediately():
 
 
 # ---------------------------------------------------------------------------
-# run() dispatch
+# _init_view -- shown again, and closed before it was ready
 # ---------------------------------------------------------------------------
 
 
-def test_run_anywidget_calls_display(monkeypatch):
-    calls = {}
+def test_a_viewer_that_was_ready_keeps_its_view_when_shown_again():
+    viewer, controller = _canvas_viewer()
+    scene_id = viewer.scene.id
+    _init_view(viewer)
+    controller.fire_first_frames()
+    assert controller.fit_calls == [scene_id, scene_id]
 
-    def fake_display(viewer, layout, *, fit, on_ready):
-        calls["display"] = (viewer, layout, fit, on_ready)
-        return "handle"
+    controller._first_frame_cbs.clear()
+    _init_view(viewer)
+    controller.fire_first_frames()
 
-    monkeypatch.setattr(_launch, "display", fake_display)
-    viewer = SimpleNamespace(gui="anywidget")
-    layout = object()
-
-    result = run(viewer, layout, fit="immediate")
-
-    assert result == "handle"
-    assert calls["display"][0] is viewer
-    assert calls["display"][2] == "immediate"
+    assert controller.fit_calls == [scene_id, scene_id]
 
 
-def test_run_qt_calls_launch_and_returns_none(monkeypatch):
-    calls = {}
+def test_closing_during_startup_restores_reslicing_and_drops_on_ready():
+    viewer, controller = _canvas_viewer()
+    ready = []
 
-    def fake_launch(viewer, layout, *, fit, on_ready):
-        calls["launch"] = (viewer, layout, fit)
+    startup = _init_view(viewer, on_ready=lambda: ready.append(1))
+    assert controller.camera_reslice_enabled is False
+    startup.cancel()
 
-    monkeypatch.setattr(_launch, "launch", fake_launch)
-    viewer = SimpleNamespace(gui="qt")
-    layout = object()
-
-    result = run(viewer, layout)
-
-    assert result is None
-    assert calls["launch"][0] is viewer
+    assert controller.camera_reslice_enabled is True
+    controller.fire_first_frames()
+    assert ready == []
 
 
-def test_run_unknown_gui_raises():
-    viewer = SimpleNamespace(gui="bogus")
-    with pytest.raises(ValueError, match=r"Unknown viewer\.gui"):
-        run(viewer, object())
+def test_cancelling_a_finished_startup_changes_nothing():
+    viewer, controller = _canvas_viewer()
+    startup = _init_view(viewer)
+    controller.fire_first_frames()
+    controller.camera_reslice_enabled = "set since"
+
+    startup.cancel()
+
+    assert controller.camera_reslice_enabled == "set since"
+
+
+def test_the_stall_timer_is_stopped_when_the_viewer_is_closed():
+    viewer, _controller = _canvas_viewer()
+    timers = []
+
+    def call_later(seconds, callback):
+        timers.append((seconds, callback))
+        return lambda: timers.append("stopped")
+
+    startup = _init_view(viewer, stall_timeout=7.0, call_later=call_later)
+    assert timers[0][0] == 7.0
+    startup.cancel()
+
+    assert timers[1:] == ["stopped"]
 
 
 # ---------------------------------------------------------------------------
-# DisplayHandle
+# The notebook handle
 # ---------------------------------------------------------------------------
 
 
-def test_display_handle_close_tears_down_once():
-    controller = StubController()
-    scene = SimpleNamespace(id=uuid4())
-    viewer = SimpleNamespace(controller=controller, scene=scene)
-    view = SimpleNamespace(close_calls=0)
-    view.close = lambda: setattr(view, "close_calls", view.close_calls + 1)
-    sidecar = SimpleNamespace(close_calls=0)
-    sidecar.close = lambda: setattr(sidecar, "close_calls", sidecar.close_calls + 1)
+def _counting(name, log):
+    return SimpleNamespace(close=lambda: log.append(name))
 
-    handle = DisplayHandle(viewer, view, sidecar=sidecar)
+
+def test_a_notebook_handle_closes_the_view_and_then_the_sidecar_once():
+    viewer, _scene = _single_scene_viewer(StubController(), gui="anywidget")
+    log: list[str] = []
+    host = SimpleNamespace(close_presented=lambda: log.append("host"))
+
+    handle = NotebookViewerHandle(
+        viewer,
+        _counting("view", log),
+        host=host,
+        cell_value=None,
+        sidecar=_counting("sidecar", log),
+    )
+    assert handle.is_open
+    handle.close()
     handle.close()
 
-    assert view.close_calls == 1
-    assert sidecar.close_calls == 1
-
-    # Idempotent: a second close is a no-op.
-    handle.close()
-    assert view.close_calls == 1
-    assert sidecar.close_calls == 1
+    assert not handle.is_open
+    assert log == ["view", "host", "sidecar"]
 
 
-def test_display_handle_close_multi_scene_closes_the_view_only():
-    """Loading is the scheduler's; closing the display closes the view."""
-    controller = StubController()
-    scenes = {"a": SimpleNamespace(id=uuid4()), "b": SimpleNamespace(id=uuid4())}
-    viewer = SimpleNamespace(controller=controller, scenes=scenes)
-    view = SimpleNamespace(close_calls=0)
-    view.close = lambda: setattr(view, "close_calls", view.close_calls + 1)
-
-    DisplayHandle(viewer, view).close()
-
-    assert view.close_calls == 1
-
-
-def test_display_handle_repr_is_inert():
-    handle = DisplayHandle(SimpleNamespace(), SimpleNamespace(close=lambda: None))
+def test_a_notebook_handle_shows_nothing_twice():
+    """Jupyter has rendered the viewer; marimo asks the handle for it."""
+    viewer, _scene = _single_scene_viewer(StubController(), gui="anywidget")
+    handle = NotebookViewerHandle(
+        viewer, _counting("view", []), host=object(), cell_value="the widget"
+    )
     assert handle._repr_mimebundle_() == {}
     assert repr(handle) == ""
+    assert handle._display_() == "the widget"
+
+    handle.close()
+    assert handle._display_() == ""

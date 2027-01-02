@@ -69,6 +69,9 @@ pyqt = ["PyQt6"]
 # notebook host applications (jupyter, marimo) are not declared here -- the user
 # installs whichever host they run in.
 anywidget = ["anywidget", "simplejpeg", "sidecar"]
+# terminal front-end, in terminals that show pictures (macOS and Linux only).
+# Textual is pinned to one minor version: the driver uses private parts of it.
+terminal = ["textual>=8.2", "pillow"]
 # spatial graph support: geff file reading and the "roi" slice strategy.
 # Both are lazily imported; the default "mask" slice path needs neither.
 graph = ["geff", "spatial-graph"]
@@ -104,17 +107,19 @@ examples = [
 ]
 
 # get all dependencies for development
-dev-all = ["cellier[dev,test,pyside,examples,logging,remote,anywidget,graph]"]
+dev-all = [
+    "cellier[dev,test,pyside,examples,logging,remote,anywidget,graph,terminal]",
+]
 
 [project.urls]
 homepage = "https://github.com/cellcanvas/cellier"
 repository = "https://github.com/cellcanvas/cellier"
 
-# Entry points
 # https://peps.python.org/pep-0621/#entry-points
-# same as console_scripts entry point
-# [project.scripts]
-# cellier-cli = "cellier:main_cli"
+[project.scripts]
+# Lends a terminal pane to a viewer at an IPython prompt.  Outside the package,
+# because importing that takes about a second.
+cellier-pane = "cellier_pane:main"
 
 # [project.entry-points."some.group"]
 # tomatoes = "cellier:main_tomatoes"
@@ -235,3 +240,5 @@ ser = "ser"
 # nd = number of dimensions abbreviation (used as local variable)
 nd = "nd"
 dims = "dims"
+# IS_ITERM = a constant of Textual (iTerm is a terminal)
+iterm = "iterm"

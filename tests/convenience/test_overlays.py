@@ -21,6 +21,7 @@ from cellier.visuals import (
     SceneBoundingBox,
     SceneBoundingBoxAppearance,
 )
+from tests._terminal_case import TERMINAL
 
 
 def _viewer(gui: str = "offscreen") -> Viewer:
@@ -31,7 +32,7 @@ def _viewer(gui: str = "offscreen") -> Viewer:
     return viewer
 
 
-@pytest.fixture(params=["qt", "jupyter"])
+@pytest.fixture(params=["qt", "jupyter", TERMINAL])
 def toolkit(request):
     """``(gui, host class)`` for one toolkit."""
     if request.param == "qt":
@@ -40,6 +41,10 @@ def toolkit(request):
         from cellier.convenience._hosts import QtLayoutHost
 
         return "qt", QtLayoutHost
+    if request.param == "terminal":
+        from cellier.convenience._terminal_host import TextualHost
+
+        return "terminal", TextualHost
     pytest.importorskip("anywidget")
     from cellier.convenience._hosts import JupyterHost
 

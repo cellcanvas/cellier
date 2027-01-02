@@ -173,6 +173,8 @@ class AnywidgetDimsPanel(CellierAnyWidget):
         cls,
         scene: Scene,
         axis_values: Mapping[int, AxisValues],
+        *,
+        toggle_axes: tuple[tuple[int, ...], tuple[int, ...]] | None = None,
     ) -> AnywidgetDimsPanel:
         """Build a dims panel from a live scene.
 
@@ -185,13 +187,16 @@ class AnywidgetDimsPanel(CellierAnyWidget):
         once the scene has shown that mode.  A scene that
         renders only one way -- each panel of an ``OrthoViewer`` -- gets no
         toggle, because there is nothing to switch to.
+
+        *toggle_axes*, from a panel this one replaces, is used instead of the
+        defaults.
         """
         axis_values = coerce_axis_values(axis_values)
         axis_labels_list = scene.dims.axis_labels
         axis_labels = dict(enumerate(axis_labels_list))
         selection = scene.dims.selection
 
-        axes_2d, axes_3d = scene_toggle_axes(scene)
+        axes_2d, axes_3d = toggle_axes or scene_toggle_axes(scene)
 
         return cls(
             scene_id=scene.id,
@@ -209,6 +214,11 @@ class AnywidgetDimsPanel(CellierAnyWidget):
     @property
     def widget(self) -> AnywidgetDimsPanel:
         return self
+
+    @property
+    def toggle_axes(self) -> tuple[tuple[int, ...], tuple[int, ...]] | None:
+        """``(axes_2d, axes_3d)`` of the 2D/3D toggle, or ``None`` without one."""
+        return self._editor.toggle_axes
 
     def subscription_specs(self) -> list[SubscriptionSpec]:
         """One dims and one slider-axes subscription, both by scene."""

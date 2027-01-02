@@ -4,8 +4,17 @@ from cellier.convenience._geometry import (
     axis_values_from_ortho,
     axis_values_from_viewer,
 )
-from cellier.convenience._launch import DisplayHandle, display, launch, run, show
+from cellier.convenience._launch import (
+    TerminalViewerHandle,
+    ViewerHandle,
+    run_qt,
+    run_terminal,
+    show_notebook,
+    show_qt,
+    show_terminal,
+)
 from cellier.convenience._ortho_viewer import OrthoViewer
+from cellier.convenience._run import guess_gui, run
 from cellier.convenience._sidecar import SidecarOptions
 from cellier.convenience._startup import StartupState
 from cellier.convenience._viewer import Viewer
@@ -47,7 +56,6 @@ __all__ = [
     "ClippingPlanesControl",
     "Control",
     "DatasetInfoControl",
-    "DisplayHandle",
     "FieldControls",
     "GaussianSplatControl",
     "Grid",
@@ -68,14 +76,19 @@ __all__ = [
     "RenderPlanesControl",
     "SidecarOptions",
     "StartupState",
+    "TerminalViewerHandle",
     "TrailControl",
     "VStack",
     "Viewer",
+    "ViewerHandle",
     "axis_values_from_ortho",
     "axis_values_from_viewer",
-    "display",
-    "launch",
+    "guess_gui",
     "run",
+    "run_qt",
+    "run_terminal",
     "screenshot_window",
-    "show",
+    "show_notebook",
+    "show_qt",
+    "show_terminal",
 ]

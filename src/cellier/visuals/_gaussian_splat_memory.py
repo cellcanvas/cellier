@@ -76,7 +76,9 @@ class InMemoryGaussianSplatAppearance(CellierEventedModel):
         camera's target / distance of the splat).  0 (default) to 2.
     camera_motion : {"half_resolution", "full"}
         What a 3D view draws while its camera moves: ``"half_resolution"``
-        (default) adds up at half the pixels on each axis.
+        (default) adds up at half the pixels on each axis.  With
+        ``RenderManagerConfig.reduce_canvas_resolution_while_moving`` on, the
+        half is of the canvas's fewer pixels.
     """
 
     model_config = ConfigDict(validate_assignment=True)

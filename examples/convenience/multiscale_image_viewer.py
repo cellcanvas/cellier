@@ -11,14 +11,6 @@ Creates three scale levels from a (64, 128, 128) float32 concentric-shell
 volume, writes them as zarr v3 arrays, and displays the multiscale image in
 3-D ISO mode.  A button in the bottom dock toggles between 2D and 3D.
 
-Requires tensorstore::
-
-    uv pip install tensorstore
-
-Run::
-
-    .venv/bin/python examples/convenience/multiscale_image_viewer.py
-
 Controls
 --------
 Visible : checkbox in the appearance dock.  Known issue: the canvas does not
@@ -46,7 +38,7 @@ from cellier.convenience import (
     Layout,
     Viewer,
     axis_values_from_viewer,
-    run,
+    run_qt,
 )
 from cellier.convenience.gui import (
     BoundingBoxControl,
@@ -193,7 +185,7 @@ canvas_view = build_canvas_widget(viewer, axis_values)
 # Run
 # ---------------------------------------------------------------------------
 
-run(
+run_qt(
     viewer,
     Layout(
         center=canvas_view,

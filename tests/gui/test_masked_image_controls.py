@@ -22,7 +22,11 @@ import numpy as np
 import pytest
 
 from cellier.convenience import Viewer
-from cellier.convenience._backend import ANYWIDGET_BACKEND, QT_BACKEND
+from cellier.convenience._backend import (
+    ANYWIDGET_BACKEND,
+    QT_BACKEND,
+    TERMINAL_BACKEND,
+)
 from cellier.convenience.gui._controls_config import (
     DatasetInfoControl,
     ImageControl,
@@ -35,6 +39,7 @@ from cellier.convenience.layout._walk import build_appearance_widgets
 from cellier.data import ImageMemoryStore
 from cellier.data._dataset_info import DatasetInfo, RowSection
 from cellier.gui._image_controls import (
+    HIDEABLE_FIELDS,
     MASKED_FIELD_LABELS,
     default_threshold_range,
     image_control_values,
@@ -50,6 +55,7 @@ from cellier.visuals import (
     MultiscaleImageSingleAppearance,
     MultiscaleImageVisual,
 )
+from tests._terminal_case import TERMINAL
 from tests._v2 import level_transforms
 
 #: Every row a MaskedImage's image control has.
@@ -387,6 +393,91 @@ def test_qt_rows_follow_the_model(qtbot, masked_viewer):
 
 
 # ---------------------------------------------------------------------------
+# Terminal
+# ---------------------------------------------------------------------------
+
+
+def _terminal_edit(row, value) -> None:
+    """Change a row as its keys do."""
+    from cellier.gui.terminal._row import NumberRow
+
+    if hasattr(row, "choices"):
+        row.choose(row.choices.index(value))
+    elif isinstance(row, NumberRow):
+        row._set(value, stepped=False)
+    else:
+        row._set(value)
+
+
+def _terminal_shown(widget) -> set[str]:
+    """The rows shown, of those that the view can hide."""
+    return {
+        field
+        for (_, _, field), row in widget.rows.items()
+        if row.display and field in HIDEABLE_FIELDS
+    }
+
+
+_in_terminal = pytest.mark.parametrize("masked_viewer", [TERMINAL], indirect=True)
+
+
+@_in_terminal
+def test_terminal_rows_follow_the_view(masked_viewer):
+    viewer, _model = masked_viewer
+    widget = _image_widget(viewer, TERMINAL_BACKEND)
+
+    assert ("single", None, "render_mode") not in widget.rows
+    assert _terminal_shown(widget) == {"iso_threshold", *THREE_D_ONLY}
+    viewer.set_displayed_dimensions(("y", "x"))
+    assert _terminal_shown(widget) == {"iso_threshold", *TWO_D_ONLY}
+    viewer.set_displayed_dimensions(("z", "y", "x"))
+    assert _terminal_shown(widget) == {"iso_threshold", *THREE_D_ONLY}
+    for field, label in MASKED_FIELD_LABELS.items():
+        assert widget.rows[("single", None, field)].label == label
+    iso = widget.rows[("single", None, "iso_threshold")]
+    assert (iso.low, iso.high) == (-0.5, 1.5)
+
+
+@_in_terminal
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("surface_thickness", 3.5),
+        ("iso_threshold", 0.25),
+        ("surface_placement", "outward"),
+        ("surface_projection", "mean"),
+        ("surface_min_width_px", 2.5),
+        ("band_rays", 8),
+        ("band_cap", 12),
+    ],
+)
+def test_terminal_rows_write_and_follow_the_model(masked_viewer, field, value):
+    viewer, model = masked_viewer
+    widget = _image_widget(viewer, TERMINAL_BACKEND)
+    row = widget.rows[("single", None, field)]
+    before = getattr(model.single, field)
+
+    _terminal_edit(row, value)
+    assert getattr(model.single, field) == value
+
+    viewer.controller.update_single_appearance_field(model.id, field, before)
+    assert row.value == before
+
+
+@_in_terminal
+def test_the_terminal_target_bricks_row_drives_the_appearance(masked_viewer):
+    viewer, model = masked_viewer
+    widget = _image_widget(viewer, TERMINAL_BACKEND)
+    row = widget.rows[("shared", None, "target_bricks")]
+
+    assert row.value == "visible"
+    _terminal_edit(row, "surface")
+    assert model.appearance.target_bricks == "surface"
+    viewer.controller.update_appearance_field(model.id, "target_bricks", "visible")
+    assert row.value == "visible"
+
+
+# ---------------------------------------------------------------------------
 # anywidget
 # ---------------------------------------------------------------------------
 
@@ -511,13 +602,20 @@ def _drive_anywidget(widget, field, value):
     widget.single = {**widget.single, field: value}
 
 
+def _drive_terminal(widget, field, value):
+    _terminal_edit(widget.rows[("single", None, field)], value)
+
+
 @pytest.mark.parametrize(
     ("gui", "backend", "drive"),
     [
         ("qt", QT_BACKEND, _drive_qt),
         ("anywidget", ANYWIDGET_BACKEND, _drive_anywidget),
+        pytest.param(
+            "terminal", TERMINAL_BACKEND, _drive_terminal, marks=TERMINAL.marks
+        ),
     ],
-    ids=["qt", "anywidget"],
+    ids=["qt", "anywidget", "terminal"],
 )
 @pytest.mark.parametrize(
     ("start", "edits", "options"),

@@ -39,6 +39,8 @@ pytest.importorskip("superqt")
 
 import cellier.gui.anywidget.visuals as anywidget_visuals
 import cellier.gui.qt.visuals as qt_visuals
+import cellier.gui.terminal.visuals as terminal_visuals
+from tests._terminal_case import TERMINAL
 
 # (field-class stem, field name, label) -- every field class, minus ``visible``
 # (its own module pair) and ``settled_lod_bias`` (an existing widget, not a new
@@ -87,28 +89,41 @@ def _any(stem):
     return getattr(anywidget_visuals, f"Anywidget{stem}")
 
 
+def _terminal(stem):
+    return getattr(terminal_visuals, f"Terminal{stem}")
+
+
+def _classes(stem):
+    """The class of *stem* on every toolkit."""
+    return [_qt(stem), _any(stem), _terminal(stem)]
+
+
+_GETTERS = {"qt": _qt, "anywidget": _any, "terminal": _terminal}
+
+
 # ---------------------------------------------------------------------------
 # Layer 3: the catalog, and that the two toolkits agree about it
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(("stem", "field", "label"), CATALOG)
-def test_both_toolkits_bind_the_same_field_and_label(stem, field, label):
+def test_every_toolkit_binds_the_same_field_and_label(stem, field, label):
     """Layer 3 is a field name and a label; that is the whole class."""
-    for cls in (_qt(stem), _any(stem)):
+    for cls in _classes(stem):
         assert cls._field == field
         assert cls._label == label
 
 
-@pytest.mark.parametrize(("stem", "field", "_label"), CATALOG)
-def test_both_toolkits_share_the_same_default_value(stem, field, _label):
+@pytest.mark.parametrize(("stem", "_field", "_label"), CATALOG)
+def test_every_toolkit_shares_the_same_default_value(stem, _field, _label):
     """A default differing per toolkit would show as a different initial UI."""
-    assert _qt(stem)._default_value == _any(stem)._default_value
+    values = [cls._default_value for cls in _classes(stem)]
+    assert values == values[:1] * len(values)
 
 
 @pytest.mark.parametrize(("stem", "_field", "_label"), CATALOG)
 @pytest.mark.parametrize("classvar", ["_default_range", "_default_choices", "_shuffle"])
-def test_both_toolkits_share_the_remaining_per_field_defaults(
+def test_every_toolkit_shares_the_remaining_per_field_defaults(
     classvar, stem, _field, _label
 ):
     """The rest of layer 3, not only ``_default_value``.
@@ -124,9 +139,8 @@ def test_both_toolkits_share_the_remaining_per_field_defaults(
     ``test_the_two_slider_granularity_spellings_mean_the_same_thing`` covers
     instead.
     """
-    qt_value = getattr(_qt(stem), classvar, _MISSING)
-    any_value = getattr(_any(stem), classvar, _MISSING)
-    assert qt_value == any_value
+    values = [getattr(cls, classvar, _MISSING) for cls in _classes(stem)]
+    assert values == values[:1] * len(values)
 
 
 def test_the_two_slider_granularity_spellings_mean_the_same_thing():
@@ -174,11 +188,12 @@ def test_neither_toolkit_has_a_field_class_the_other_lacks():
     """
     qt_stems = _field_stems(qt_visuals, "Qt")
     anywidget_stems = _field_stems(anywidget_visuals, "Anywidget")
+    terminal_stems = _field_stems(terminal_visuals, "Terminal")
 
-    assert set(qt_stems) == set(anywidget_stems)
+    assert set(qt_stems) == set(anywidget_stems) == set(terminal_stems)
     # Same stems is not enough: two classes could share a name and drive
     # different fields.
-    assert qt_stems == anywidget_stems
+    assert qt_stems == anywidget_stems == terminal_stems
 
 
 def test_the_catalog_lists_every_field_class():
@@ -237,7 +252,7 @@ def test_colormap_mode_has_no_control_in_either_toolkit():
 
     Asserted so it cannot creep back in with the rest of the labels controls.
     """
-    for module in (qt_visuals, anywidget_visuals):
+    for module in (qt_visuals, anywidget_visuals, terminal_visuals):
         assert not any("ColormapMode" in name for name in module.__all__)
 
 
@@ -285,9 +300,9 @@ def _round_trip_cases(toolkit_getter):
     ]
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_every_control_type_emits_the_edited_value(qtbot, toolkit):
-    getter = _qt if toolkit == "qt" else _any
+    getter = _GETTERS[toolkit]
 
     for name, widget, edited, _foreign in _round_trip_cases(getter):
         emitted: list = []
@@ -295,6 +310,8 @@ def test_every_control_type_emits_the_edited_value(qtbot, toolkit):
 
         if toolkit == "qt":
             _drive_qt(widget, name, edited)
+        elif toolkit == "terminal":
+            widget.value = edited
         else:
             widget.value = widget._coerce(edited)
 
@@ -306,7 +323,7 @@ def test_every_control_type_emits_the_edited_value(qtbot, toolkit):
             assert emitted[0].value == pytest.approx(edited)
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_every_control_type_applies_a_foreign_write_without_re_emitting(qtbot, toolkit):
     """The echo guard, per control type rather than assumed from the toggle.
 
@@ -315,7 +332,7 @@ def test_every_control_type_applies_a_foreign_write_without_re_emitting(qtbot, t
     programmatic set, so it is checked here for each type rather than
     generalised from one.
     """
-    getter = _qt if toolkit == "qt" else _any
+    getter = _GETTERS[toolkit]
 
     for name, widget, _edited, foreign in _round_trip_cases(getter):
         emitted: list = []
@@ -440,17 +457,22 @@ def test_every_choice_widget_lists_exactly_its_models_values(stem):
     """
     import cellier.gui.anywidget.overlays as anywidget_overlays
     import cellier.gui.qt.overlays as qt_overlays
+    import cellier.gui.terminal.overlays as terminal_overlays
 
     field, models = _choice_models()[stem]
     qt_cls = getattr(qt_visuals, f"Qt{stem}", None) or getattr(qt_overlays, f"Qt{stem}")
     any_cls = getattr(anywidget_visuals, f"Anywidget{stem}", None) or getattr(
         anywidget_overlays, f"Anywidget{stem}"
     )
+    terminal_cls = getattr(terminal_visuals, f"Terminal{stem}", None) or getattr(
+        terminal_overlays, f"Terminal{stem}"
+    )
     for model in models:
         expected = selectable_field_values(model.model_construct(), field)
         assert expected, (model.__name__, field)
         assert qt_cls._default_choices == expected, model.__name__
         assert any_cls._default_choices == expected, model.__name__
+        assert terminal_cls._default_choices == expected, model.__name__
 
 
 def test_a_bare_labels_combo_offers_every_render_mode(qtbot):

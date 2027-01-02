@@ -28,7 +28,12 @@ from cellier.visuals import InMemoryImageSingleAppearance
 
 
 def test_the_dock_defaults_to_every_section():
-    assert RenderControls().sections == ("ambient_occlusion", "outline", "temporal")
+    assert RenderControls().sections == (
+        "ambient_occlusion",
+        "outline",
+        "temporal",
+        "reduce_canvas_resolution_while_moving",
+    )
 
 
 def test_the_dock_accepts_a_subset():
@@ -112,11 +117,12 @@ def test_the_qt_dock_renders_and_wires_every_panel(qtbot):
 
     assert dock is not None
     qtbot.addWidget(dock)
-    assert len(closeables) == 3
+    assert len(closeables) == 4
     assert {panel.section for panel in closeables} == {
         "ambient_occlusion",
         "outline",
         "temporal",
+        "reduce_canvas_resolution_while_moving",
     }
 
 
@@ -161,7 +167,7 @@ def test_the_qt_dock_works_on_an_ortho_viewer(qtbot):
 
     assert dock is not None
     qtbot.addWidget(dock)
-    assert len(closeables) == 3
+    assert len(closeables) == 4
 
 
 def test_the_anywidget_dock_renders_and_wires_every_panel():
@@ -179,6 +185,7 @@ def test_the_anywidget_dock_renders_and_wires_every_panel():
         "ambient_occlusion",
         "outline",
         "temporal",
+        "reduce_canvas_resolution_while_moving",
     }
 
 
@@ -253,6 +260,9 @@ def test_the_viewer_reaches_every_settable_field():
             # controller's seam rather than as a named property; a
             # dedicated property per outline thickness would be eight more
             # names for no gain.
+            continue
+        if section == "reduce_canvas_resolution_while_moving":
+            # Set like those, through the same seam.
             continue
         assert hasattr(viewer, f"{section}_{field}") or hasattr(viewer, field), field
 

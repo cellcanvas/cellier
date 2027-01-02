@@ -39,7 +39,9 @@ class MultiscaleImageAppearance(BaseImageAppearance):
         or transform drag plans nothing and keeps the last plan, whose
         bricks move with the transform.  The target is planned once every
         motion has ended.  ``False`` plans in full on every tick and nothing
-        more at the end.  Default ``True``.
+        more at the end.  Default ``True``.  This is the resolution of the
+        data; the pixels of the canvas are
+        ``RenderManagerConfig.reduce_canvas_resolution_while_moving``.
     coarsest_while_moving_2d : bool
         The same, for a 2D view: each tick of a dims scrub, of a transform
         drag (inside ``transform_interaction``) or of a thickness drag

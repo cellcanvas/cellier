@@ -158,15 +158,15 @@ class LayoutHost(Protocol):
         ...
 
     def present(self, root: object) -> object | None:
-        """Render *root*, or return it for ``display()`` to yield.
+        """Render *root*, or return it for the cell to show.
 
         Two host conventions, distinguished by the return value:
 
         * Imperative hosts (Jupyter) render *root* as a side effect (e.g.
-          ``IPython.display.display``) and return ``None``; ``display()`` then
-          returns an inert handle so the cell shows a single copy.
+          ``IPython.display.display``) and return ``None``; the handle that
+          ``show_notebook`` returns is then inert, so the cell shows one copy.
         * Return-value hosts (marimo) render the cell's *returned* value, so
-          ``present`` returns *root* and ``display()`` yields it as the cell
+          ``present`` returns *root* and the handle shows it as the cell
           output (an imperative ``mo.output.replace`` is overridden by the
           cell's last expression, so it cannot be used here).
         """
@@ -179,7 +179,7 @@ class QtLayoutHost:
     The Qt implementation of `LayoutHost`, which is what lets the layout
     walk in `cellier.convenience.layout._walk` be written once rather than
     once per toolkit.  ``present`` shows the window; the blocking event loop is
-    `cellier.convenience.launch`'s job, not the host's.
+    `cellier.convenience.run_qt`'s job, not the host's.
     """
 
     #: Spacing between stacked items, matching what the Qt renderer used.
@@ -362,7 +362,7 @@ class QtLayoutHost:
         return window
 
     def present(self, root: object) -> None:
-        """Show the window.  Running the loop is ``launch``'s job."""
+        """Show the window.  Running the loop is ``run_qt``'s job."""
         root.show()
         return None
 
@@ -611,11 +611,11 @@ class MarimoHost(_AnywidgetDockPanel):
         )
 
     def present(self, root: object) -> object | None:
-        """Return *root* so ``display()`` yields it as the cell output.
+        """Return *root*, for the handle to show as the cell output.
 
         marimo renders a cell's *last expression*, which overrides an
         imperative ``mo.output.replace``; so instead of rendering here, we hand
-        *root* back and let ``display()`` return it.
+        *root* back and let the cell's handle show it.
         """
         return root
 
@@ -697,7 +697,7 @@ class JupyterHost(_AnywidgetDockPanel):
         boxes built by cellier.convenience.layout._anywidget_renderer.render_anywidget
         keep ``padding=0``, so this is the only border added.
 
-        Returns ``None`` so ``display()`` yields an inert handle (the viewer is
+        Returns ``None`` so the cell's handle stays inert (the viewer is
         already shown), avoiding a duplicate copy from the cell's return value.
         """
         from IPython.display import display as ipy_display
@@ -718,7 +718,7 @@ class JupyterHost(_AnywidgetDockPanel):
         """Close everything this host has rendered.
 
         Optional part of the ``LayoutHost`` contract, called by
-        ``DisplayHandle.close``.  A host that hands its root back to the caller
+        ``NotebookViewerHandle.close``.  A host that hands its root back to the caller
         (``MarimoHost``) does not need it: whoever owns the root closes it.
         """
         for widget in self._presented:

@@ -31,10 +31,11 @@ from cellier.gui._clipping_planes import rows_from_planes
 from cellier.scene.dims import spatial_axes
 from cellier.transform import Axis, DataCoordinateSystem
 from cellier.visuals import ClippingPlane
+from tests._terminal_case import TERMINAL
 from tests.convenience._controls_lists import panel
 
 PANELS = ("xy", "xz", "yz", "vol")
-TOOLKITS = ["qt", "anywidget"]
+TOOLKITS = ["qt", "anywidget", TERMINAL]
 
 #: Mode -> per dataset, (title after the dataset's name, panels, gizmo toggle).
 EXPECTED = {
@@ -50,6 +51,10 @@ EXPECTED = {
 
 
 def _host(toolkit):
+    if toolkit == "terminal":
+        from cellier.convenience._terminal_host import TextualHost
+
+        return TextualHost()
     return QtLayoutHost() if toolkit == "qt" else JupyterHost()
 
 
@@ -118,6 +123,8 @@ def make_widget(qtbot):
 def _title(control) -> str:
     if hasattr(control, "comm"):
         return control.title
+    if hasattr(control, "_list"):
+        return str(control.widget._pending_children[0].content)
     return control.widget.title()
 
 
@@ -154,6 +161,9 @@ def _slot_children(widget, toolkit) -> list:
     """What the slot holds now: the selector first, then the controls."""
     if toolkit == "qt":
         return list(widget._slot._leaves)
+    if toolkit == "terminal":
+        shown = [child for child in widget.root.waiting if child.display]
+        return [child for child in shown if child is not widget._slot._placeholder]
     return list(widget._slot.slot.children)
 
 
@@ -291,6 +301,9 @@ def test_the_widget_follows_datasets_added_and_removed(
     assert len(_slot_children(widget, toolkit)) == 1
     if toolkit == "anywidget":
         assert widget._slot.slot.title == PLACEHOLDER
+    elif toolkit == "terminal":
+        assert widget._slot._placeholder.display
+        assert str(widget._slot._placeholder.content) == PLACEHOLDER
     # The selector works with nothing under it.
     widget.selector.select(MODES.index(None))
     assert ortho.clipping_controller.mode is None
@@ -300,6 +313,8 @@ def test_the_widget_follows_datasets_added_and_removed(
     assert widget.datasets == ["cells"]
     if toolkit == "anywidget":
         assert widget._slot.slot.title == ""
+    elif toolkit == "terminal":
+        assert not widget._slot._placeholder.display
     kept = widget.controls[0]
     second = _add(ortho, "cells")  # the same name again
     assert widget.datasets == ["cells", "cells (2)"]

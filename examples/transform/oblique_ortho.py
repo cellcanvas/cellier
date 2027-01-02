@@ -266,7 +266,7 @@ def main() -> None:
     """Show the orthoviewer, the render-mode control and the rotation slider."""
     from qtpy.QtCore import Qt
 
-    from cellier.convenience import launch
+    from cellier.convenience import run_qt
     from cellier.convenience.layout._qt_renderer import render_qt
 
     viewer = build(gui="qt")
@@ -276,7 +276,7 @@ def main() -> None:
     window.addDockWidget(
         Qt.DockWidgetArea.BottomDockWidgetArea, _rotation_slider(viewer)
     )
-    launch(viewer, window, fit="ready")
+    run_qt(viewer, window, fit="ready")
 
 
 if __name__ == "__main__":

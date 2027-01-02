@@ -1,4 +1,4 @@
-"""The three notebook render-settings panels.
+"""The notebook render-settings panels.
 
 Each is the ``AnywidgetRenderConfigPanel`` base plus whatever its feature
 needs that a control spec cannot express.  The prose explaining what each
@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from cellier.render._config import (
         AmbientOcclusionConfig,
         OutlineConfig,
+        ReduceCanvasResolutionConfig,
         TemporalAccumulationConfig,
     )
 
@@ -156,3 +157,18 @@ class AnywidgetTemporalControls(AnywidgetRenderConfigPanel):
         if self._on_reset is not None:
             self._on_reset()
             self.refresh_readouts()
+
+
+class AnywidgetReduceResolutionControls(AnywidgetRenderConfigPanel):
+    """Fewer canvas pixels while moving, for the notebook GUI.
+
+    Parameters
+    ----------
+    config :
+        The live ``ReduceCanvasResolutionConfig``.
+    """
+
+    section: ClassVar[str] = "reduce_canvas_resolution_while_moving"
+
+    def __init__(self, config: ReduceCanvasResolutionConfig, **kwargs) -> None:
+        super().__init__(config, title=RENDER_SECTION_TITLES[self.section], **kwargs)

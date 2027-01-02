@@ -186,7 +186,7 @@ jobs:
       - name: Install Dependencies
         run: |
           python -m pip install -U pip
-          python -m pip install .[test,pyside,remote,anywidget,examples,graph]
+          python -m pip install .[test,pyside,remote,anywidget,examples,graph,terminal]
 
       # spatial-graph compiles a Cython/C++ module the first time each graph or
       # rtree configuration is used. With nothing cached that is 30 to 50 s a

@@ -187,7 +187,7 @@ def _resolve_size(
     """Return the ``(width, height)`` the capture canvas should be built at."""
     if size is None:
         if seed is not None:
-            size = tuple(int(v) for v in seed.widget.get_physical_size())
+            size = tuple(int(v) for v in seed.full_physical_size)
         else:
             size = (600, 600)
     width = max(1, round(size[0] * scale))

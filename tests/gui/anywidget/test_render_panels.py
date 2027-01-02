@@ -24,6 +24,7 @@ from cellier.gui._protocol import WidgetView
 from cellier.gui.anywidget.render import (
     AnywidgetAmbientOcclusionControls,
     AnywidgetOutlineControls,
+    AnywidgetReduceResolutionControls,
     AnywidgetTemporalControls,
 )
 from cellier.gui.anywidget.render._base import (
@@ -33,10 +34,24 @@ from cellier.gui.anywidget.render._base import (
 from cellier.render._config import (
     AmbientOcclusionConfig,
     OutlineConfig,
+    ReduceCanvasResolutionConfig,
     TemporalAccumulationConfig,
 )
 
-_PANELS = ("ambient_occlusion", "outline", "temporal")
+_PANELS = (
+    "ambient_occlusion",
+    "outline",
+    "temporal",
+    "reduce_canvas_resolution_while_moving",
+)
+
+#: A checkbox of each panel, by the field it reports.
+_TOGGLES = {
+    "ambient_occlusion": "enabled",
+    "outline": "enabled",
+    "temporal": "enabled",
+    "reduce_canvas_resolution_while_moving": "camera_3d",
+}
 
 
 def _make_panel(kind: str):
@@ -44,6 +59,8 @@ def _make_panel(kind: str):
         return AnywidgetAmbientOcclusionControls(AmbientOcclusionConfig())
     if kind == "outline":
         return AnywidgetOutlineControls(OutlineConfig())
+    if kind == "reduce_canvas_resolution_while_moving":
+        return AnywidgetReduceResolutionControls(ReduceCanvasResolutionConfig())
     return AnywidgetTemporalControls(TemporalAccumulationConfig())
 
 
@@ -52,6 +69,7 @@ def _config_for(section: str):
         "ambient_occlusion": AmbientOcclusionConfig,
         "outline": OutlineConfig,
         "temporal": TemporalAccumulationConfig,
+        "reduce_canvas_resolution_while_moving": ReduceCanvasResolutionConfig,
     }[section]()
 
 
@@ -113,15 +131,16 @@ def test_a_panel_subscribes_without_an_entity_id(kind):
 @pytest.mark.parametrize("kind", _PANELS)
 def test_a_trait_edit_emits_an_update_for_that_section(kind):
     panel = _make_panel(kind)
+    toggle = _TOGGLES[kind]
     emitted: list[RenderConfigUpdateEvent] = []
     panel.changed.connect(emitted.append)
 
-    panel.enabled = not panel.enabled
+    setattr(panel, toggle, not getattr(panel, toggle))
 
     assert len(emitted) == 1
     assert emitted[0].section == panel.section
-    assert emitted[0].field == "enabled"
-    assert emitted[0].value == panel.enabled
+    assert emitted[0].field == toggle
+    assert emitted[0].value == getattr(panel, toggle)
     assert emitted[0].source_id == panel.widget_id
 
 
@@ -140,25 +159,27 @@ def test_a_nested_field_emits_its_dotted_path():
 @pytest.mark.parametrize("kind", _PANELS)
 def test_a_foreign_change_lands_in_the_trait(kind):
     panel = _make_panel(kind)
-    before = panel.enabled
+    toggle = _TOGGLES[kind]
+    before = getattr(panel, toggle)
 
     panel._on_render_config_changed(
         RenderConfigChangedEvent(
             source_id=uuid4(),
             section=panel.section,
             config=_config_for(panel.section),
-            field_name="enabled",
+            field_name=toggle,
             new_value=not before,
         )
     )
 
-    assert panel.enabled is (not before)
+    assert getattr(panel, toggle) is (not before)
 
 
 @pytest.mark.parametrize("kind", _PANELS)
 def test_a_foreign_change_does_not_re_emit(kind):
     """Applying an inbound value must not send it straight back out."""
     panel = _make_panel(kind)
+    toggle = _TOGGLES[kind]
     emitted: list[RenderConfigUpdateEvent] = []
     panel.changed.connect(emitted.append)
 
@@ -167,8 +188,8 @@ def test_a_foreign_change_does_not_re_emit(kind):
             source_id=uuid4(),
             section=panel.section,
             config=_config_for(panel.section),
-            field_name="enabled",
-            new_value=not panel.enabled,
+            field_name=toggle,
+            new_value=not getattr(panel, toggle),
         )
     )
 
@@ -178,25 +199,27 @@ def test_a_foreign_change_does_not_re_emit(kind):
 @pytest.mark.parametrize("kind", _PANELS)
 def test_a_panel_ignores_the_echo_of_its_own_change(kind):
     panel = _make_panel(kind)
-    before = panel.enabled
+    toggle = _TOGGLES[kind]
+    before = getattr(panel, toggle)
 
     panel._on_render_config_changed(
         RenderConfigChangedEvent(
             source_id=panel.widget_id,
             section=panel.section,
             config=_config_for(panel.section),
-            field_name="enabled",
+            field_name=toggle,
             new_value=not before,
         )
     )
 
-    assert panel.enabled is before
+    assert getattr(panel, toggle) is before
 
 
 @pytest.mark.parametrize("kind", _PANELS)
 def test_a_panel_ignores_another_sections_event(kind):
     panel = _make_panel(kind)
-    before = panel.enabled
+    toggle = _TOGGLES[kind]
+    before = getattr(panel, toggle)
     other = next(s for s in _PANELS if s != panel.section)
 
     panel._on_render_config_changed(
@@ -204,19 +227,20 @@ def test_a_panel_ignores_another_sections_event(kind):
             source_id=uuid4(),
             section=other,
             config=_config_for(other),
-            field_name="enabled",
+            field_name=toggle,
             new_value=not before,
         )
     )
 
-    assert panel.enabled is before
+    assert getattr(panel, toggle) is before
 
 
 @pytest.mark.parametrize("kind", _PANELS)
 def test_a_whole_section_replacement_refreshes_every_trait(kind):
     panel = _make_panel(kind)
+    toggle = _TOGGLES[kind]
     replacement = _config_for(panel.section)
-    replacement.enabled = not panel.enabled
+    setattr(replacement, toggle, not getattr(panel, toggle))
 
     panel._on_render_config_changed(
         RenderConfigChangedEvent(
@@ -228,7 +252,7 @@ def test_a_whole_section_replacement_refreshes_every_trait(kind):
         )
     )
 
-    assert panel.enabled is replacement.enabled
+    assert getattr(panel, toggle) is getattr(replacement, toggle)
 
 
 # ---------------------------------------------------------------------------
@@ -352,20 +376,24 @@ def test_the_temporal_panel_omits_the_optional_parts_by_default():
 @pytest.mark.parametrize("kind", _PANELS)
 def test_a_panel_edit_reaches_the_render_config(kind, controller):
     panel = _make_panel(kind)
+    toggle = _TOGGLES[kind]
     controller.connect_widget(panel, subscription_specs=panel.subscription_specs())
 
-    panel.enabled = not panel.enabled
+    setattr(panel, toggle, not getattr(panel, toggle))
 
     section = getattr(controller.render_config, panel.section)
-    assert section.enabled is panel.enabled
+    assert getattr(section, toggle) is getattr(panel, toggle)
 
 
 @pytest.mark.parametrize("kind", _PANELS)
 def test_a_programmatic_change_reaches_the_panel(kind, controller):
     panel = _make_panel(kind)
+    toggle = _TOGGLES[kind]
     controller.connect_widget(panel, subscription_specs=panel.subscription_specs())
 
     section = getattr(controller.render_config, panel.section)
-    controller.update_render_config_field(panel.section, "enabled", not section.enabled)
+    controller.update_render_config_field(
+        panel.section, toggle, not getattr(section, toggle)
+    )
 
-    assert panel.enabled is section.enabled
+    assert getattr(panel, toggle) is getattr(section, toggle)

@@ -167,14 +167,15 @@ class Viewer(ControlsRegistryMixin, RenderSettingsMixin):
     render_config : RenderManagerConfig or None
         Render pipeline configuration passed through to the controller.
         Uses controller defaults when ``None``.
-    gui : "qt", "anywidget", or "offscreen"
+    gui : "qt", "anywidget", "terminal", or "offscreen"
         Which GUI toolkit the canvas should target. ``"qt"`` (default) renders
         into a Qt widget; ``"anywidget"`` renders into a notebook canvas for
-        Jupyter / marimo; ``"offscreen"`` renders with no window at all, for
-        headless capture via `screenshot`. Fixed at construction.
+        Jupyter / marimo; ``"terminal"`` renders into a terminal that shows
+        pictures; ``"offscreen"`` renders with no window at all, for headless
+        capture via `screenshot`. Fixed at construction.
         ``"offscreen"`` viewers have no embeddable widget, so the layout
-        builders (``build_canvas_widget``, ``launch``, ``show``, ``display``)
-        reject them.
+        builders (``build_canvas_widget``, ``run_qt``, ``show_qt``,
+        ``show_notebook``) reject them.
     lighting : "none" or "default"
         Lights in the scene.  ``"default"`` adds an ambient and a
         directional light, which a mesh with ``MeshPhongAppearance`` needs
@@ -232,8 +233,8 @@ class Viewer(ControlsRegistryMixin, RenderSettingsMixin):
     def gui(self) -> str:
         """The GUI toolkit this viewer renders into.
 
-        ``"qt"``, ``"anywidget"`` or ``"offscreen"`` (no window: for
-        scripted screenshots and tests).
+        ``"qt"``, ``"anywidget"``, ``"terminal"`` or ``"offscreen"`` (no
+        window: for scripted screenshots and tests).
         """
         return self._controller._gui
 
@@ -354,7 +355,7 @@ class Viewer(ControlsRegistryMixin, RenderSettingsMixin):
         """Add a screen-space overlay to this viewer's canvas.
 
         Attached to the viewer's first canvas.  Before any canvas exists --
-        the usual case, since ``launch`` / ``show`` / ``display`` build it --
+        the usual case, since ``build_canvas_widget`` makes it --
         the overlay is held and attached as soon as the canvas is created.
         Its fields are live once attached.
 
@@ -437,15 +438,14 @@ class Viewer(ControlsRegistryMixin, RenderSettingsMixin):
     def on_ready(self, callback: Callable[[], None]) -> SubscriptionHandle:
         """Register a callback fired once the scene's startup data is on the GPU.
 
-        The callback runs after the initial reslice triggered by
-        `launch` / `show`
-        has committed all visuals (in-memory, multiscale, multichannel, and
+        The callback runs after the initial reslice of showing the viewer has
+        committed all visuals (in-memory, multiscale, multichannel, and
         geometry) to the GPU.  Use it to hide a loading indicator, capture a
         screenshot, or enable controls once the first view is fully loaded.
 
         Fires once, on the first startup.  Register it before or after
-        ``display``/``launch``/``show``: before startup has finished it
-        waits, and after that it runs at once.  For one scene, use
+        showing the viewer: before startup has finished it waits, and after
+        that it runs at once.  For one scene, use
         `on_scene_ready`.
 
         Parameters
@@ -471,7 +471,7 @@ class Viewer(ControlsRegistryMixin, RenderSettingsMixin):
         from Python; now it can say whether it is waiting for the canvas to
         reach the browser, waiting for a first frame, loading data, or done.
 
-        ``StartupState.IDLE`` until ``display``/``launch``/``show`` runs.
+        ``StartupState.IDLE`` until the viewer is shown.
         """
         tracker = getattr(self, "_startup", None)
         return StartupState.IDLE if tracker is None else tracker.state
@@ -500,8 +500,8 @@ class Viewer(ControlsRegistryMixin, RenderSettingsMixin):
         The per-scene counterpart of `on_ready`, which waits for *all*
         of them.  Fires once; immediately if that scene is already ready.
 
-        Must be called after ``display``/``launch``, which is when the
-        startup tracker exists.
+        Must be called after the viewer is shown, which is when the startup
+        tracker exists.
 
         Parameters
         ----------
@@ -534,9 +534,9 @@ class Viewer(ControlsRegistryMixin, RenderSettingsMixin):
         For a progress bar over a slow or remote dataset, where the gap
         between "shown" and "loaded" is long enough to need reporting.
 
-        Must be called after ``display``/``show``/``launch``, which is when
-        the startup tracker exists.  ``launch`` blocks until the window
-        closes, so with it register from code that runs in the event loop.
+        Must be called after the viewer is shown, which is when the startup
+        tracker exists.  ``run_qt`` waits until the window is closed, so with
+        it register from code that runs in the event loop.
 
         Parameters
         ----------
@@ -567,12 +567,11 @@ class Viewer(ControlsRegistryMixin, RenderSettingsMixin):
 
         Stalling is not an error -- slow remote data legitimately takes a
         while -- it is the cue that something is worth looking at.  The
-        window is 30 s by default.  ``display(..., stall_timeout=)`` tunes it
-        (``None`` turns the check off); ``run``, ``launch`` and ``show`` take
-        no ``stall_timeout`` and always use the default.
+        window is 30 s by default; the ``stall_timeout`` of the function that
+        shows the viewer tunes it, and ``None`` turns the check off.
 
-        Must be called after ``display``/``show``/``launch``, which is when
-        the startup tracker exists.
+        Must be called after the viewer is shown, which is when the startup
+        tracker exists.
 
         Parameters
         ----------
@@ -971,8 +970,7 @@ class Viewer(ControlsRegistryMixin, RenderSettingsMixin):
         toolkit the viewer targets.
 
         The capture shows the data **currently resident on the GPU** -- it does
-        not reslice.  Capture from `on_ready` (or after ``launch`` /
-        ``show`` / ``display`` have fired it) when a load may still be running.
+        not reslice.  Capture from `on_ready` when a load may still be running.
 
         A viewer with **no canvas** still renders, fitting the camera to the
         scene, but it will have no data to show: slice requests are planned
@@ -1097,8 +1095,8 @@ class Viewer(ControlsRegistryMixin, RenderSettingsMixin):
 
         The render pipeline configuration, scenes, visuals, data stores and
         canvases are restored from the file, and each camera starts at its
-        saved pose.  ``launch`` / ``show`` / ``display`` keep that view
-        (their default ``fit=None`` does not fit placed cameras); pass
+        saved pose.  ``run_qt``, ``show_qt`` and ``show_notebook`` keep that
+        view (their default ``fit=None`` does not fit placed cameras); pass
         ``fit="ready"`` to fit to the data instead.  A camera that was never
         shown before saving (the 3D camera of a viewer saved in 2D) has no
         pose and is fitted the first time it is shown.
@@ -1107,7 +1105,7 @@ class Viewer(ControlsRegistryMixin, RenderSettingsMixin):
         ----------
         path : str or Path
             Path to a JSON file written by `to_file`.
-        gui : {"qt", "anywidget", "offscreen"}
+        gui : {"qt", "anywidget", "terminal", "offscreen"}
             Toolkit to build the canvases with; the file does not record
             one.  The canvases are built during this call, so ``"qt"`` (the
             default) needs a ``QApplication`` first.

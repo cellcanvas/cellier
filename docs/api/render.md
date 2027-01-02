@@ -16,6 +16,7 @@ slicing requests and per-canvas state.
 ::: cellier.render.SchedulerConfig
 ::: cellier.render.CameraConfig
 ::: cellier.render.TemporalAccumulationConfig
+::: cellier.render.ReduceCanvasResolutionConfig
 ::: cellier.render.OutlineConfig
 ::: cellier.render.OutlineLayerConfig
 ::: cellier.render.AmbientOcclusionConfig

@@ -1,6 +1,6 @@
 # Convenience
 
-The convenience API builds a viewer with little code. It is designed to provide a single way to declare a viewer configuration and launch it on any of the GUI backends (Qt and Anywidget).
+The convenience API builds a viewer with little code. It is designed to provide a single way to declare a viewer configuration and show it on any of the GUI backends (Qt, Anywidget and the terminal).
 
 ## Viewers
 
@@ -9,15 +9,49 @@ A `Viewer` holds one scene; an `OrthoViewer` holds four that share one world coo
 ::: cellier.convenience.Viewer
 ::: cellier.convenience.OrthoViewer
 
-## Launching and display
+## Showing a viewer
 
-Use `run` as the entry point for launching a configured viewer. It picks the host from the viewer's `gui=` argument, constructs the GUI, and launches the application.
+There is one function per place a viewer can appear. The first word says whether it waits.
+
+| Where the viewer appears | Waits until it is closed | Returns at once, with a handle |
+|---|---|---|
+| a Qt window | `run_qt` | `show_qt` |
+| a notebook cell | | `show_notebook` |
+| a terminal | `run_terminal` | `show_terminal`, in a second pane |
+
+`run_qt` runs the event loop, the loop that draws, loads data and reacts to the mouse, so it is for scripts. At an IPython prompt or in a notebook that loop is there already, and `show_qt`, `show_notebook` and `show_terminal` add the viewer to it. `run_terminal` is for scripts too; see [Show a viewer in a terminal](../How_To/terminal_viewer.md).
+
+```python
+handle = show_qt(viewer, layout)
+handle.close()                     # or the window's X: the data, camera and settings stay
+handle = show_qt(viewer, layout)   # back as it was, with a new handle
+viewer.controller.close()          # finished: frees the memory
+```
+
+A viewer stays on the screen until it is closed, also if the handle is not kept.
+
+::: cellier.convenience.run_qt
+::: cellier.convenience.show_qt
+::: cellier.convenience.show_notebook
+::: cellier.convenience.run_terminal
+::: cellier.convenience.show_terminal
+::: cellier.convenience.ViewerHandle
+::: cellier.convenience.TerminalViewerHandle
+
+### One call for every place
+
+`run` chooses among these functions by where it is called. The viewer has to be made for that place, which `guess_gui` finds out.
+
+```python
+viewer, layout = build(gui=guess_gui())
+handle = run(viewer, layout)       # None when it waited, as in a script
+```
 
 ::: cellier.convenience.run
-::: cellier.convenience.launch
-::: cellier.convenience.show
-::: cellier.convenience.display
-::: cellier.convenience.DisplayHandle
+::: cellier.convenience.guess_gui
+
+### Options and state
+
 ::: cellier.convenience.SidecarOptions
 ::: cellier.convenience.StartupState
 

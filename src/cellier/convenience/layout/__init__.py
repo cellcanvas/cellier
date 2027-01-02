@@ -2,19 +2,18 @@
 
 The model layer of the layout system: host-agnostic dataclasses that describe
 viewer layout without any rendering logic.  Pass a `Layout` instance to
-`display`, `launch`, or
-`show` to render it.
+`run_qt`, `show_qt` or `show_notebook` to show it.
 
 Quick start:
 
-    from cellier.convenience import display
+    from cellier.convenience import show_notebook
     from cellier.convenience.layout import AppearanceControls, Layout
 
     layout = Layout(
         center=canvas_view,
         left_dock=AppearanceControls(),
     )
-    display(viewer, layout)
+    show_notebook(viewer, layout)
 """
 
 from cellier.convenience.layout._spec import (

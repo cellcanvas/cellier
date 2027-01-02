@@ -16,6 +16,7 @@ from cellier.data.mesh._mesh_memory_store import MeshMemoryStore
 from cellier.gui._mesh_section import MESH_SECTION_TITLE, mesh_section_fields
 from cellier.visuals import MeshFlatAppearance, MeshSectionConfig
 from tests._meshes import uv_sphere
+from tests._terminal_case import TERMINAL, edit_row
 
 _SERIALS = itertools.count()
 _QTBOT: list = []
@@ -36,7 +37,7 @@ def _owned(control):
     closes or deletes it when the test ends unless ``qtbot`` is told of it.
     (The anywidget ones are closed by the ``_close_cellier_objects`` fixture.)
     """
-    if not hasattr(control, "comm"):
+    if type(control).__name__.startswith("Qt"):
         _QTBOT[-1].addWidget(control.widget)
     return control
 
@@ -46,6 +47,10 @@ def _make(toolkit, visual_ids, section):
         from cellier.gui.qt.visuals import QtMeshSectionControls
 
         return _owned(QtMeshSectionControls(visual_ids, section=section.model_dump()))
+    if toolkit == "terminal":
+        from cellier.gui.terminal.visuals import TerminalMeshSectionControls
+
+        return TerminalMeshSectionControls(visual_ids, section=section.model_dump())
     from cellier.gui.anywidget.visuals import AnywidgetMeshSectionControls
 
     return AnywidgetMeshSectionControls(visual_ids, section=section.model_dump())
@@ -53,7 +58,9 @@ def _make(toolkit, visual_ids, section):
 
 def _user_edit(widget, field, value) -> None:
     """Change one control as a user would."""
-    if hasattr(widget, "input"):  # Qt
+    if type(widget).__name__.startswith("Terminal"):
+        edit_row(widget.input(field), value)
+    elif hasattr(widget, "input"):  # Qt
         control = widget.input(field)
         if hasattr(control, "setChecked"):
             control.setChecked(value)
@@ -66,6 +73,9 @@ def _user_edit(widget, field, value) -> None:
 
 
 def _shown(widget) -> dict:
+    if type(widget).__name__.startswith("Terminal"):
+        fields = MeshSectionConfig.model_fields
+        return {name: widget.input(name).value for name in fields}
     if hasattr(widget, "input"):
         out = {}
         for name in MeshSectionConfig.model_fields:
@@ -108,7 +118,7 @@ def test_the_rows_are_read_off_the_model():
     assert fields["outline_width"].minimum > 0
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_it_shows_the_config_and_edits_it(controller, toolkit):
     _scene, visual = _add_mesh(controller)
     widget = _make(toolkit, [visual.id], visual.section)
@@ -136,7 +146,7 @@ def test_it_shows_the_config_and_edits_it(controller, toolkit):
     widget.close()
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_a_refused_edit_shows_the_config_again_and_why(controller, toolkit):
     _scene, visual = _add_mesh(controller)
     widget = _make(toolkit, [visual.id], visual.section)
@@ -223,6 +233,9 @@ def test_the_viewers_take_a_section(qtbot):
 
 
 def _is_shown(widget) -> bool:
+    if type(widget).__name__.startswith("Terminal"):
+        assert widget.shown == widget.widget.display
+        return widget.shown
     if hasattr(widget, "input"):  # Qt
         # The holder is what a layout gets; it must never open as a window.
         assert not widget.widget.isVisible()
@@ -234,17 +247,22 @@ def _is_shown(widget) -> bool:
 def _wired_section(controller, toolkit, visual_ids):
     from cellier.convenience.gui._appearance_widgets import _any_mesh_section
     from cellier.convenience.gui._appearance_widgets_qt import _qt_mesh_section
+    from cellier.convenience.gui._appearance_widgets_terminal import _mesh_section
     from cellier.convenience.layout._shared import ControlSpec
 
     section = controller.get_visual_model(visual_ids[0]).section.model_dump()
     spec = ControlSpec("mesh_section", "2D section", {"section": section})
-    build = _qt_mesh_section if toolkit == "qt" else _any_mesh_section
+    build = {
+        "qt": _qt_mesh_section,
+        "anywidget": _any_mesh_section,
+        "terminal": _mesh_section,
+    }[toolkit]
     widget = _owned(build(spec, visual_ids, controller))
     controller.connect_widget(widget, subscription_specs=widget.subscription_specs())
     return widget
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_it_is_shown_only_while_the_scene_is_2d(controller, toolkit):
     scene, visual = _add_mesh(controller)
     widget = _wired_section(controller, toolkit, [visual.id])
@@ -257,7 +275,7 @@ def test_it_is_shown_only_while_the_scene_is_2d(controller, toolkit):
     assert _is_shown(widget)
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_it_starts_hidden_in_a_3d_scene(controller, toolkit):
     scene, visual = _add_mesh(controller)
     controller.set_displayed_axes(scene.id, (0, 1, 2))
@@ -265,7 +283,7 @@ def test_it_starts_hidden_in_a_3d_scene(controller, toolkit):
     assert not _is_shown(_wired_section(controller, toolkit, [visual.id]))
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_a_group_over_2d_and_3d_scenes_stays_shown(controller, toolkit):
     scene_a, visual_a = _add_mesh(controller, "a")
     scene_b, visual_b = _add_mesh(controller, "b")
@@ -277,7 +295,7 @@ def test_a_group_over_2d_and_3d_scenes_stays_shown(controller, toolkit):
     assert not _is_shown(widget)
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_a_control_given_no_scene_is_always_shown(controller, toolkit):
     _scene, visual = _add_mesh(controller)
 

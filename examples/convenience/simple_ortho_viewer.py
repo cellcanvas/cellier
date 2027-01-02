@@ -13,10 +13,6 @@ in a four-panel orthoviewer: three orthogonal slice planes (XY, XZ, YZ) and one
 3D volume.  A single ``add_image`` call fans the visual out to all four panels.
 The 3D panel renders the volume as an isosurface (``render_mode="iso"``).
 
-Run::
-
-    .venv/bin/python examples/convenience/simple_ortho_viewer.py
-
 Controls
 --------
 2D panels : pan (left-drag), zoom (scroll); slice slider below each canvas
@@ -32,7 +28,7 @@ from cellier.convenience import (
     Layout,
     OrthoViewer,
     axis_values_from_ortho,
-    run,
+    run_qt,
 )
 from cellier.convenience.gui import build_ortho_grid_widget
 from cellier.data.image._image_memory_store import ImageMemoryStore
@@ -79,4 +75,4 @@ canvas_widgets = build_ortho_grid_widget(viewer, axis_values)
 # Launch
 # ---------------------------------------------------------------------------
 
-run(viewer, Layout(center=canvas_widgets), fit="ready")
+run_qt(viewer, Layout(center=canvas_widgets), fit="ready")

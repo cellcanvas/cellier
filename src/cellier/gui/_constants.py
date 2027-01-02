@@ -27,10 +27,10 @@ so the JavaScript reads the same number Python does.
 """
 
 
-GuiName = Literal["qt", "anywidget", "offscreen"]
+GuiName = Literal["qt", "anywidget", "terminal", "offscreen"]
 """Which front end a viewer was built for.
 
-``"qt"`` and ``"anywidget"`` are widget toolkits; ``"offscreen"`` is headless
+``"qt"``, ``"anywidget"`` and ``"terminal"`` have widgets; ``"offscreen"`` is headless
 capture and has no widgets at all, so the layout system refuses it (see
 ``cellier.convenience.gui.build_canvas_widget``).
 

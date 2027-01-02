@@ -15,6 +15,7 @@ import pytest
 
 from cellier.gui._loading import loading_config_fields
 from cellier.visuals import ProgressiveLoadingConfig
+from tests._terminal_case import TERMINAL, edit_row
 from tests.render.conftest import drain_loading
 from tests.render.scheduling.test_backstop_integration import _add
 
@@ -37,7 +38,7 @@ def _owned(control):
     closes or deletes it when the test ends unless ``qtbot`` is told of it.
     (The anywidget ones are closed by the ``_close_cellier_objects`` fixture.)
     """
-    if not hasattr(control, "comm"):
+    if type(control).__name__.startswith("Qt"):
         _QTBOT[-1].addWidget(control.widget)
     return control
 
@@ -51,6 +52,12 @@ def _make(toolkit, visual_ids, loading, n_levels=2):
                 visual_ids, loading=loading.model_dump(), n_levels=n_levels
             )
         )
+    if toolkit == "terminal":
+        from cellier.gui.terminal.visuals import TerminalLoadingConfigControls
+
+        return TerminalLoadingConfigControls(
+            visual_ids, loading=loading.model_dump(), n_levels=n_levels
+        )
     from cellier.gui.anywidget.visuals import AnywidgetLoadingConfigControls
 
     return AnywidgetLoadingConfigControls(
@@ -60,7 +67,9 @@ def _make(toolkit, visual_ids, loading, n_levels=2):
 
 def _user_edit(widget, field, value) -> None:
     """Change one control as a user would."""
-    if hasattr(widget, "input"):  # Qt
+    if type(widget).__name__.startswith("Terminal"):
+        edit_row(widget.input(field), value)
+    elif hasattr(widget, "input"):  # Qt
         control = widget.input(field)
         if hasattr(control, "setChecked"):
             control.setChecked(value)
@@ -75,6 +84,10 @@ def _user_edit(widget, field, value) -> None:
 
 def _shown(widget) -> dict:
     """The values the control shows, as control values."""
+    if type(widget).__name__.startswith("Terminal"):
+        return {
+            row.name: widget.input(row.name).value for row in loading_config_fields()
+        }
     if hasattr(widget, "input"):
         out = {}
         # The control's own rows: not every config field has one.
@@ -94,7 +107,7 @@ def _error(widget) -> str:
     return widget.error
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_an_edit_applies_and_an_invalid_one_is_refused(
     controller, multiscale_image_store, toolkit
 ):

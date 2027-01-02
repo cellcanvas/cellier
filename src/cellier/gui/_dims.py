@@ -169,6 +169,16 @@ class DimsEditor:
         """Whether the control offers a 2D/3D toggle."""
         return self._memory is not None
 
+    @property
+    def toggle_axes(self) -> tuple[tuple[int, ...], tuple[int, ...]] | None:
+        """``(axes_2d, axes_3d)`` the toggle goes between now, if there is one.
+
+        Hand it to the control that replaces this one, which then goes back to
+        the axes this one showed.
+        """
+        memory = self._memory
+        return None if memory is None else (memory.axes_2d, memory.axes_3d)
+
     def subscription_specs(
         self,
         on_changed: Callable[[DimsChangedEvent], None],

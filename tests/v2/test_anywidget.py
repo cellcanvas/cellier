@@ -498,7 +498,7 @@ def test_build_ortho_grid_anywidget_returns_canvases():
 
 
 # ---------------------------------------------------------------------------
-# Task 9 - display() launcher
+# show_notebook()
 # ---------------------------------------------------------------------------
 
 
@@ -566,19 +566,10 @@ class _FakeReturnValueHost(_FakeHost):
         return root
 
 
-def test_display_imports_from_convenience():
-    """display, Layout, AppearanceControls are importable."""
-    from cellier.convenience import AppearanceControls, Layout, display
-
-    assert callable(display)
-    assert Layout is not None
-    assert AppearanceControls is not None
-
-
-def test_display_center_only_presents_and_returns_inert_handle(monkeypatch):
+def test_show_notebook_center_only_presents_and_returns_inert_handle(monkeypatch):
     """Layout with no docks: presents just the center, returns an inert handle."""
     from cellier.convenience import _hosts, _launch
-    from cellier.convenience._launch import DisplayHandle
+    from cellier.convenience._launch import NotebookViewerHandle
     from cellier.convenience.gui import build_canvas_widget
     from cellier.convenience.layout import Layout
 
@@ -588,7 +579,7 @@ def test_display_center_only_presents_and_returns_inert_handle(monkeypatch):
     fake = _FakeHost()
     monkeypatch.setattr(_hosts, "resolve_host", lambda host=None: fake)
 
-    handle = _launch.display(viewer, Layout(center=view), fit="none")
+    handle = _launch.show_notebook(viewer, Layout(center=view), fit="none")
 
     # present() was called exactly once.
     assert fake.presented is not None
@@ -598,8 +589,8 @@ def test_display_center_only_presents_and_returns_inert_handle(monkeypatch):
     assert _direction == "v"
     assert len(leaves) == 2  # canvas leaf + dims leaf
 
-    # display() returns an inert handle (not the renderable) for Jupyter.
-    assert isinstance(handle, DisplayHandle)
+    # show_notebook() returns an inert handle (not the renderable) for Jupyter.
+    assert isinstance(handle, NotebookViewerHandle)
     assert handle._repr_mimebundle_() == {}
 
     # close() is idempotent.
@@ -607,7 +598,7 @@ def test_display_center_only_presents_and_returns_inert_handle(monkeypatch):
     handle.close()
 
 
-def test_display_left_dock_stacks_controls_beside_center(monkeypatch):
+def test_show_notebook_left_dock_stacks_controls_beside_center(monkeypatch):
     """AppearanceControls in left_dock produces a h-stack: [panel, center]."""
     from cellier.convenience import _hosts, _launch
     from cellier.convenience.gui import build_canvas_widget
@@ -619,7 +610,7 @@ def test_display_left_dock_stacks_controls_beside_center(monkeypatch):
     fake = _FakeHost()
     monkeypatch.setattr(_hosts, "resolve_host", lambda host=None: fake)
 
-    _launch.display(
+    _launch.show_notebook(
         viewer, Layout(center=view, left_dock=AppearanceControls()), fit="none"
     )
 
@@ -648,8 +639,8 @@ def test_display_left_dock_stacks_controls_beside_center(monkeypatch):
     assert center_node.kind == "stack"  # canvas+dims v-stack
 
 
-def test_display_return_value_host_yields_renderable(monkeypatch):
-    """A return-value host (marimo-like) gets the renderable back from display."""
+def test_show_notebook_handle_shows_the_renderable_in_marimo(monkeypatch):
+    """A return-value host (marimo-like) shows the cell's value, the handle."""
     from cellier.convenience import _hosts, _launch
     from cellier.convenience.gui import build_canvas_widget
     from cellier.convenience.layout import AppearanceControls, Layout
@@ -660,41 +651,12 @@ def test_display_return_value_host_yields_renderable(monkeypatch):
     fake = _FakeReturnValueHost()
     monkeypatch.setattr(_hosts, "resolve_host", lambda host=None: fake)
 
-    result = _launch.display(
+    result = _launch.show_notebook(
         viewer, Layout(center=view, left_dock=AppearanceControls()), fit="none"
     )
 
-    # Return-value host: display() yields the renderable so marimo renders it.
-    assert result is fake.presented
-    # teardown is attached best-effort to the renderable.
-    assert callable(result.close)
+    assert result._display_() is fake.presented
     result.close()
-
-
-def test_run_dispatches_to_display_for_anywidget(monkeypatch):
-    """run() with gui='anywidget' calls display() and returns a DisplayHandle."""
-    from cellier.convenience import _hosts, _launch
-    from cellier.convenience._launch import DisplayHandle
-    from cellier.convenience.gui import build_canvas_widget
-    from cellier.convenience.layout import Layout
-
-    viewer, ranges = _image_viewer()
-    view = build_canvas_widget(viewer, ranges, gui="anywidget")
-
-    fake = _FakeHost()
-    monkeypatch.setattr(_hosts, "resolve_host", lambda host=None: fake)
-
-    result = _launch.run(viewer, Layout(center=view), fit="none")
-
-    assert fake.presented is not None
-    assert isinstance(result, DisplayHandle)
-
-
-def test_run_importable_from_convenience():
-    """run is importable from cellier.convenience."""
-    from cellier.convenience import run
-
-    assert callable(run)
 
 
 def test_layout_single_preset_no_docks():
@@ -922,7 +884,7 @@ def test_renderer_builds_appearance_widgets_for_configured_visual(monkeypatch):
     fake = _FakeHost()
     monkeypatch.setattr(_hosts, "resolve_host", lambda host=None: fake)
 
-    _launch.display(
+    _launch.show_notebook(
         viewer, Layout(center=view, left_dock=AppearanceControls()), fit="none"
     )
 

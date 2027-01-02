@@ -27,7 +27,7 @@ from cellier.convenience import (
     LoadingIndicator,
     OrthoViewer,
     axis_values_from_ortho,
-    run,
+    run_qt,
 )
 from cellier.convenience.gui import build_ortho_grid_widget
 from cellier.data import ChannelColumn, DownsampledAxis, build_levels
@@ -119,7 +119,7 @@ def main() -> None:
         center=build_ortho_grid_widget(viewer, sliders),
         right_dock=AppearanceControls(),
     )
-    run(viewer, layout, fit="ready")
+    run_qt(viewer, layout, fit="ready")
 
 
 if __name__ == "__main__":

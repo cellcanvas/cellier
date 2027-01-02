@@ -1113,7 +1113,8 @@ def render_panel_kwargs(section: str, controller: object) -> dict:
     Parameters
     ----------
     section :
-        ``"outline"``, ``"ambient_occlusion"`` or ``"temporal"``.
+        ``"outline"``, ``"ambient_occlusion"``, ``"temporal"`` or
+        ``"reduce_canvas_resolution_while_moving"``.
     controller :
         The viewer's ``CellierController``.
 

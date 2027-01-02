@@ -133,12 +133,13 @@ The data these are built from comes from the [toolkit-neutral helpers](gui.md#cl
 
 ## Render settings
 
-One panel per section of the canvas render config: ambient occlusion, outlines and temporal accumulation.
+One panel per section of the canvas render config: ambient occlusion, outlines, temporal accumulation and fewer canvas pixels while moving.
 
 ::: cellier.gui.anywidget.AnywidgetRenderConfigPanel
 ::: cellier.gui.anywidget.AnywidgetAmbientOcclusionControls
 ::: cellier.gui.anywidget.AnywidgetOutlineControls
 ::: cellier.gui.anywidget.AnywidgetTemporalControls
+::: cellier.gui.anywidget.AnywidgetReduceResolutionControls
 
 ## Dataset info
 

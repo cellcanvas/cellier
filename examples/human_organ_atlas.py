@@ -56,7 +56,7 @@ from cellier.convenience import (
     RenderPlanesControl,
     Viewer,
     axis_values_from_viewer,
-    run,
+    run_qt,
 )
 from cellier.convenience.gui import build_canvas_widget
 from cellier.data.image._ome_zarr_image_store import OMEZarrImageDataStore
@@ -293,4 +293,4 @@ layout = Layout(
 )
 
 if __name__ == "__main__":
-    run(viewer, layout, fit="ready")
+    run_qt(viewer, layout, fit="ready")

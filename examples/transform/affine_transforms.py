@@ -17,7 +17,7 @@ from uuid import uuid4
 
 import numpy as np
 
-from cellier.convenience import Layout, Viewer, axis_values_from_viewer, run
+from cellier.convenience import Layout, Viewer, axis_values_from_viewer, run_qt
 from cellier.convenience.gui import build_canvas_widget
 from cellier.data import ImageMemoryStore
 from cellier.data.points._points_memory_store import PointsMemoryStore
@@ -139,4 +139,4 @@ def build(gui: str = "offscreen") -> Viewer:
 if __name__ == "__main__":
     viewer = build(gui="qt")
     canvas_widget = build_canvas_widget(viewer, axis_values_from_viewer(viewer))
-    run(viewer, Layout.single(canvas_widget), fit="ready")
+    run_qt(viewer, Layout.single(canvas_widget), fit="ready")

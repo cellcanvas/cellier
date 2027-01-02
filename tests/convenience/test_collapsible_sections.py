@@ -20,11 +20,12 @@ from cellier.convenience.layout._walk import render_dock
 from cellier.data import ImageMemoryStore
 from cellier.scene.dims import spatial_axes
 from cellier.visuals import InMemoryImageAppearance, InMemoryImageSingleAppearance
+from tests._terminal_case import TERMINAL
 
 _SECTIONS = "collapsible_sections"
 
 
-@pytest.fixture(params=["qt", "jupyter"])
+@pytest.fixture(params=["qt", "jupyter", TERMINAL])
 def toolkit(request):
     """``(gui, host class)`` for one toolkit."""
     if request.param == "qt":
@@ -33,6 +34,10 @@ def toolkit(request):
         from cellier.convenience._hosts import QtLayoutHost
 
         return "qt", QtLayoutHost
+    if request.param == "terminal":
+        from cellier.convenience._terminal_host import TextualHost
+
+        return "terminal", TextualHost
     pytest.importorskip("anywidget")
     from cellier.convenience._hosts import JupyterHost
 
@@ -72,6 +77,9 @@ def _assert_shows_sections(dock, root, gui: str) -> None:
     """The slot displays exactly the sections, and each holds its controls."""
     if gui == "qt":
         assert all(root.isAncestorOf(section.widget) for section in dock.sections)
+    elif gui == "terminal":
+        shown = [widget for widget in root.waiting if widget.display]
+        assert shown == [section.widget for section in dock.sections]
     else:
         assert list(root.children) == [section.widget for section in dock.sections]
     for target, section in zip(dock.targets, dock.sections):
@@ -79,6 +87,9 @@ def _assert_shows_sections(dock, root, gui: str) -> None:
         assert widgets
         if gui == "qt":
             assert all(section.content.isAncestorOf(w.widget) for w in widgets)
+        elif gui == "terminal":
+            held = [w.widget for w in widgets]
+            assert section.content._pending_children == held
         else:
             assert list(section.children) == [w.widget for w in widgets]
 
@@ -201,6 +212,9 @@ def test_an_empty_dock_shows_the_placeholder_and_a_later_add_opens(toolkit):
         assert APPEARANCE_PLACEHOLDER in [
             label.text() for label in root.findChildren(QLabel)
         ]
+    elif gui == "terminal":
+        shown = [str(widget.content) for widget in root.waiting if widget.display]
+        assert shown == [APPEARANCE_PLACEHOLDER]
     else:
         assert list(root.children) == []
         assert root.title == APPEARANCE_PLACEHOLDER

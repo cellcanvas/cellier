@@ -189,13 +189,11 @@ def test_layout_builders_refuse_an_offscreen_viewer(offscreen_viewer):
 
 
 def test_run_refuses_an_offscreen_viewer(offscreen_viewer):
-    """``run`` dispatches on ``viewer.gui``, and points at ``screenshot()``.
+    """There is nothing to show, and the message points at ``screenshot()``."""
+    from cellier.convenience import Layout, run, run_qt, show_notebook, show_qt
 
-    ``show`` and ``launch`` are Qt entry points by definition and reject a
-    non-Qt viewer on their own terms; ``run`` is the one that chooses, so it
-    is the one that has to name what an offscreen viewer should do instead.
-    """
-    from cellier.convenience import Layout, run
-
-    with pytest.raises(ValueError, match="no window to show"):
+    with pytest.raises(RuntimeError, match=r"screenshot\(\)"):
         run(offscreen_viewer, Layout(center=None))
+    for function in (run_qt, show_qt, show_notebook):
+        with pytest.raises(ValueError, match="no window to show"):
+            function(offscreen_viewer, Layout(center=None))

@@ -71,7 +71,8 @@ class OrthoCanvasGrid:
         return self._widget
 
     def close(self) -> None:
-        """Unsubscribe every panel's dims control from the bus."""
+        """Take the canvases out and unsubscribe the dims controls from the bus."""
+        self._widget = None
         for view in self.canvases.values():
             view.close()
 
