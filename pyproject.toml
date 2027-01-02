@@ -71,7 +71,7 @@ pyqt = ["PyQt6"]
 anywidget = ["anywidget", "simplejpeg", "sidecar"]
 # terminal front-end, in terminals that show pictures (macOS and Linux only).
 # Textual is pinned to one minor version: the driver uses private parts of it.
-terminal = ["textual>=8.2,<8.3", "pillow"]
+terminal = ["textual>=8.2", "pillow"]
 # spatial graph support: geff file reading and the "roi" slice strategy.
 # Both are lazily imported; the default "mask" slice path needs neither.
 graph = ["geff", "spatial-graph"]
