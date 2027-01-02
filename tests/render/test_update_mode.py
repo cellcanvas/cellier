@@ -18,7 +18,7 @@ from cellier.controller import CellierController
 from cellier.data.image._image_memory_store import ImageMemoryStore
 from cellier.render import RenderManagerConfig
 from cellier.render._config import TemporalAccumulationConfig
-from cellier.render.canvas_view import _draw_for_input
+from cellier.render.canvas_view import CanvasView
 from cellier.visuals import InMemoryImageSingleAppearance
 
 #: Frames to settle at the default blend weight of 0.1.
@@ -308,9 +308,8 @@ def test_a_qt_canvas_settles_rests_and_wakes(make_viewer, qtbot):
 def test_input_that_may_change_the_picture_asks_for_a_frame(event, asks):
     requests = []
 
-    _draw_for_input(
-        SimpleNamespace(request_draw=lambda: requests.append(1)), event=event
-    )
+    canvas = SimpleNamespace(request_draw=lambda: requests.append(1))
+    CanvasView._on_canvas_input(SimpleNamespace(_canvas=canvas), event)
 
     assert bool(requests) is asks
 

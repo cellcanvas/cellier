@@ -91,6 +91,17 @@ def labelled_row(label_text: str, control, parent=None):
     return row
 
 
+def set_slider_range(control, low: float, high: float) -> None:
+    """Set the range of a superqt range slider, and a step that fits it.
+
+    superqt keeps two handles at least one single step apart, and that step is
+    0.01 until it is set.  On a range narrower than that, such as the contrast
+    limits of a Gaussian splat, a dragged handle would jump to an end.
+    """
+    control.setSingleStep(min(0.01, (high - low) / 1000) or 0.01)
+    control.setRange(low, high)
+
+
 def titled_group(title: str, content, parent=None):
     """Return a ``QGroupBox`` titled *title* wrapping *content*.
 

@@ -23,18 +23,18 @@ from uuid import uuid4
 
 from psygnal import Signal
 
-from cellier.events import SubscriptionSpec
 from cellier.gui._appearance_fields import (
-    NO_MATCH,
-    AppearanceFieldSpec,
+    FieldEditor,
     appearance_field_spec,
     normalize_visual_ids,
 )
 from cellier.gui.qt.visuals._chrome import labelled_row
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from uuid import UUID
+
+    from cellier.events import SubscriptionSpec
 
 
 class QtAppearanceField:
@@ -74,6 +74,11 @@ class QtAppearanceField:
     _field: ClassVar[str]
     _label: ClassVar[str]
     _default_value: ClassVar[Any] = None
+    #: Builds the spec from the field and the label.  An overlay control says
+    #: ``OverlayFieldSpec`` here, and is otherwise an appearance control.
+    _make_spec: ClassVar[Callable[[str, str], Any]] = staticmethod(
+        appearance_field_spec
+    )
 
     changed: Signal = Signal(object)
     closed: Signal = Signal()
@@ -86,8 +91,13 @@ class QtAppearanceField:
         parent=None,
     ) -> None:
         self.widget_id = uuid4()
-        self._visual_ids = normalize_visual_ids(visual_id)
-        self._spec = self._make_spec()
+        self._editor = FieldEditor(
+            self._make_spec(self._field, self._label),
+            normalize_visual_ids(visual_id),
+            self.widget_id,
+            self.changed.emit,
+            self._apply,
+        )
 
         value = self._default_value if initial_value is None else initial_value
         self._control = self._build(value, parent)
@@ -118,12 +128,12 @@ class QtAppearanceField:
     @property
     def visual_ids(self) -> tuple[UUID, ...]:
         """The visual ids this widget drives, always as a tuple."""
-        return self._visual_ids
+        return self._editor.target_ids
 
     @property
     def field(self) -> str:
         """The appearance field name this widget writes."""
-        return self._spec.name
+        return self._editor.spec.name
 
     @property
     def value(self) -> Any:
@@ -143,7 +153,7 @@ class QtAppearanceField:
     @value.setter
     def value(self, new_value: Any) -> None:
         self._apply(new_value)
-        self._emit(self._read())
+        self._editor.edit(self._read())
 
     def close(self) -> None:
         """Emit ``closed`` to trigger bus unsubscription via the controller."""
@@ -156,51 +166,20 @@ class QtAppearanceField:
         stays correct when a sibling is written by something other than this
         widget.
         """
-        return [
-            SubscriptionSpec(
-                event_type=self._spec.inbound_event_type,
-                handler=self._on_inbound_event,
-                entity_id=visual_id,
-            )
-            for visual_id in self._visual_ids
-        ]
+        return self._editor.subscription_specs(self._on_inbound_event)
 
     # ── model -> widget ──────────────────────────────────────────────────────
 
     def _on_inbound_event(self, event) -> None:
-        if event.source_id == self.widget_id:
-            return  # echo from our own change; ignore
-        value = self._spec.inbound_value(event)
-        if value is NO_MATCH:
-            return  # a field this widget does not drive
-        self._apply(value)
-
-    # ── widget -> model ──────────────────────────────────────────────────────
-
-    def _emit(self, value: Any) -> None:
-        """Emit one update event per driven target, built by the spec."""
-        for target_id in self._visual_ids:
-            self.changed.emit(
-                self._spec.outbound_event(self.widget_id, target_id, value)
-            )
+        self._editor.on_changed(event)
 
     # ── Subclass seam ────────────────────────────────────────────────────────
-
-    @classmethod
-    def _make_spec(cls) -> AppearanceFieldSpec:
-        """Return the spec describing the field this class drives.
-
-        An appearance field by default.  Overridden by the overlay field
-        classes (``cellier.gui._overlay_fields.OverlayFieldMixin``), which
-        reuse every layer-2 control unchanged and swap only the spec.
-        """
-        return appearance_field_spec(cls._field, cls._label)
 
     def _build(self, initial_value: Any, parent) -> Any:
         """Construct the Qt control, seeded with *initial_value*.
 
         Implementations must connect the control's change signal to
-        ``self._emit``.
+        ``self._editor.edit``.
         """
         raise NotImplementedError
 
@@ -224,7 +203,7 @@ class QtToggle(QtAppearanceField):
         # No text: the row's label names it, like every other control type.
         box = QCheckBox(parent)
         box.setChecked(bool(initial_value))
-        box.toggled.connect(self._emit)
+        box.toggled.connect(self._editor.edit)
         return box
 
     def _read(self) -> bool:
@@ -274,7 +253,7 @@ class QtBoundedSlider(QtAppearanceField):
         slider.setRange(*self._default_range)
         slider.setValue(float(initial_value))
         slider.setDecimals(self._decimals)
-        slider.valueChanged.connect(self._emit)
+        slider.valueChanged.connect(self._editor.edit)
         return slider
 
     def _read(self) -> float:
@@ -326,7 +305,7 @@ class QtFloatSpin(QtAppearanceField):
         spin.setSingleStep(self._step)
         spin.setDecimals(self._decimals)
         spin.setValue(float(initial_value))
-        spin.valueChanged.connect(self._emit)
+        spin.valueChanged.connect(self._editor.edit)
         return spin
 
     def _read(self) -> float:
@@ -375,7 +354,7 @@ class QtIntSpin(QtAppearanceField):
         self._spin.setRange(*self._range)
         self._spin.setSingleStep(self._step)
         self._spin.setValue(int(initial_value))
-        self._spin.valueChanged.connect(self._emit)
+        self._spin.valueChanged.connect(self._editor.edit)
         row.addWidget(self._spin)
 
         if self._shuffle:
@@ -434,7 +413,7 @@ class QtChoice(QtAppearanceField):
         index = combo.findText(str(initial_value))
         if index >= 0:
             combo.setCurrentIndex(index)
-        combo.currentTextChanged.connect(self._emit)
+        combo.currentTextChanged.connect(self._editor.edit)
         return combo
 
     def _read(self) -> str:
@@ -525,12 +504,12 @@ class QtColorPicker(QtAppearanceField):
             return  # user cancelled
         self._rgba = hex_to_rgba(chosen.name(), self._rgba[3])
         self._paint_swatch(chosen.name())
-        self._emit(self._rgba)
+        self._editor.edit(self._rgba)
 
     def _on_alpha_changed(self, value: float) -> None:
         r, g, b, _a = self._rgba
         self._rgba = (r, g, b, float(value))
-        self._emit(self._rgba)
+        self._editor.edit(self._rgba)
 
     def _read(self) -> tuple[float, float, float, float]:
         return self._rgba

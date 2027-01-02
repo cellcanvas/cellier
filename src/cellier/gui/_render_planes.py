@@ -570,7 +570,7 @@ class RenderPlanesEditor:
         gizmo_plane: str | None = None,
         gizmo_blocked: Callable[[str], str] | None = None,
     ) -> None:
-        self._visual_ids = tuple(visual_ids)
+        self.visual_ids = tuple(visual_ids)
         self._coordinate_system = UUID(str(coordinate_system))
         self._axis_ids = [str(axis) for axis in axis_ids]
         self.axis_names = [str(name) for name in axis_names]
@@ -604,7 +604,7 @@ class RenderPlanesEditor:
             self._gizmo = RenderPlaneGizmoTarget(
                 *(UUID(str(value)) for value in gizmo_target)
             )
-            if self._gizmo.visual_id not in self._visual_ids:
+            if self._gizmo.visual_id not in self.visual_ids:
                 raise ValueError(
                     f"The gizmo target's visual {self._gizmo.visual_id} is not "
                     "one of the visuals this control edits."
@@ -659,7 +659,7 @@ class RenderPlanesEditor:
         the canvas's ``PlaneGizmoChangedEvent``.
         """
         specs = []
-        for visual_id in self._visual_ids:
+        for visual_id in self.visual_ids:
             specs.append(
                 SubscriptionSpec(
                     RenderPlanesChangedEvent, self.on_changed, entity_id=visual_id
@@ -715,7 +715,7 @@ class RenderPlanesEditor:
                 return
             if self.blocked:
                 raise ValueError(self.blocked)
-            for visual_id in self._visual_ids:
+            for visual_id in self.visual_ids:
                 self._emit(
                     RenderPlanesUpdateEvent(
                         source_id=self._source_id,

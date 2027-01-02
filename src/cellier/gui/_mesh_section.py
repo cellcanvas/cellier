@@ -205,7 +205,7 @@ class MeshSectionEditor:
         emit: Callable[[MeshSectionUpdateEvent], None],
         show: Callable[[dict[str, Any], str], None],
     ) -> None:
-        self._visual_ids = tuple(visual_ids)
+        self.visual_ids = tuple(visual_ids)
         self.config: dict[str, Any] = dict(section)
         self._source_id = source_id
         self._emit = emit
@@ -215,7 +215,7 @@ class MeshSectionEditor:
         """One ``MeshSectionChangedEvent`` subscription per visual."""
         return [
             SubscriptionSpec(MeshSectionChangedEvent, self.on_changed, entity_id=vid)
-            for vid in self._visual_ids
+            for vid in self.visual_ids
         ]
 
     def edit(self, field: str, control_value: Any) -> None:
@@ -224,7 +224,7 @@ class MeshSectionEditor:
         if self.config.get(field) == value:
             return
         try:
-            for visual_id in self._visual_ids:
+            for visual_id in self.visual_ids:
                 self._emit(
                     MeshSectionUpdateEvent(
                         source_id=self._source_id,

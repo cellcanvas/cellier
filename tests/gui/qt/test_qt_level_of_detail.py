@@ -77,9 +77,7 @@ def test_defaults_follow_the_model(qtbot):
     qtbot.addWidget(control.widget)
     defaults = level_of_detail_values(MultiscaleImageAppearance())
     assert control._slider.value() == pytest.approx(defaults["settled_lod_bias"])
-    assert control._moving == {
-        key: value for key, value in defaults.items() if key != "settled_lod_bias"
-    }
+    assert control._editor.values == defaults
 
 
 def test_slider_release_reaches_the_model(qtbot, small_zarr_store):

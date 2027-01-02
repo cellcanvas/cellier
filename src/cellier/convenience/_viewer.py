@@ -58,6 +58,7 @@ if TYPE_CHECKING:
         ResliceProgressEvent,
         SubscriptionHandle,
     )
+    from cellier.gui._constants import GuiName
     from cellier.render._config import RenderManagerConfig
     from cellier.scene._background import BackgroundAppearance
     from cellier.scene.scene import Scene
@@ -192,7 +193,7 @@ class Viewer(ControlsRegistryMixin, RenderSettingsMixin):
         displayed_axes: Sequence[AxisRef],
         render_modes: set[str] | None = None,
         render_config: RenderManagerConfig | None = None,
-        gui: Literal["qt", "anywidget", "offscreen"] = "qt",
+        gui: GuiName = "qt",
         lighting: Literal["none", "default"] = "none",
         draw_status_overlay: bool = True,
     ) -> None:
@@ -1090,7 +1091,7 @@ class Viewer(ControlsRegistryMixin, RenderSettingsMixin):
         cls,
         path: str | Path,
         *,
-        gui: Literal["qt", "anywidget", "offscreen"] = "qt",
+        gui: GuiName = "qt",
     ) -> Viewer:
         """Restore a ``Viewer`` from a previously serialized file.
 

@@ -4,27 +4,36 @@ Both front ends draw the same control -- a shared section, a mode switch, a
 single-mode page and a composite page -- and have to answer the same questions
 about it: what it starts with, which bus event a change to each field rides
 on, and how a model value is shown.  Those answers live here once.
+
+`ImageControlsEditor` is the half of the control that is the same in every
+toolkit.  Nothing here imports a toolkit.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from cellier._weak_callback import weak_callback
 from cellier.events import (
     AppearanceChangedEvent,
     AppearanceUpdateEvent,
     ChannelAppearanceChangedEvent,
     ChannelAppearanceUpdateEvent,
+    DimsChangedEvent,
     ImageCompositeChangedEvent,
+    ImageCompositeUpdateEvent,
     SingleAppearanceChangedEvent,
     SingleAppearanceUpdateEvent,
     VisualVisibilityChangedEvent,
 )
+from cellier.gui._appearance_fields import group_specs, selectable_field_values
 from cellier.gui._colormap_util import colormap_to_str
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable, Mapping, Sequence
     from uuid import UUID
+
+    from cellier.events import SubscriptionSpec
 
 #: Shared-section fields, in display order.  The depth row and the projection
 #: rows are shown only when the field list names them.
@@ -469,8 +478,6 @@ def image_control_values(
         colormap; a toolkit that needs the real thing reads it from there,
         while the page dicts keep the JSON-safe name.
     """
-    from cellier.gui._appearance_fields import selectable_field_values
-
     appearance = visual.appearance
     # In-memory appearances carry the brick route's LOD fields too; only
     # the multiscale family has ``attenuation``.
@@ -589,8 +596,6 @@ def _masked_values(
     ``masked`` switches the row rule, ``labels`` names each slider's units,
     and the ranges and choices build the surface and band rows.
     """
-    from cellier.gui._appearance_fields import selectable_field_values
-
     if threshold_range is None:
         threshold_range = default_threshold_range(single.iso_threshold)
     if thickness_range is None:
@@ -654,3 +659,176 @@ def inbound_target(event: Any) -> tuple[str, int | None, str, Any] | None:
             to_widget_value(event.field_name, event.new_value),
         )
     return None
+
+
+class ImageControlsEditor:
+    """The toolkit-neutral half of an image control.
+
+    Sends the control's edits and tells it what to show: values, which of the
+    two pages, and which rows.  A page is ``"shared"``, ``"single"`` or
+    ``"channel"``; *channel* is the channel index on the last one and ``None``
+    on the others.
+
+    Parameters
+    ----------
+    visual_ids : Sequence[UUID]
+        The visuals edited together.  One update is sent per visual.
+    values : Mapping[str, Any]
+        The control's starting state, from `image_control_values`.
+    n_displayed_dimensions : int
+        How many dimensions the scenes display now, 2 or 3.
+    scene_ids : Sequence[UUID]
+        The scenes followed to keep that number current.
+    source_id : UUID
+        The widget's id, stamped on each edit.
+    emit : Callable[[Any], None]
+        Sends an edit (the widget's ``changed.emit``).
+    show : Callable[[str, int | None, Mapping[str, Any]], None]
+        ``show(page, channel, values)``: puts the values of some fields, in
+        control terms, into a page.  It may name fields and channels the
+        control does not have.
+    show_composite : Callable[[bool], None]
+        Shows the composite page or the single one.
+    show_rows : Callable[[], None]
+        A render mode or `n_displayed_dimensions` was set: show the rows
+        `row_shown` says.
+
+    The three *show* callbacks are held weakly (see `FieldEditor`), and none
+    of them may send anything back.
+    """
+
+    def __init__(
+        self,
+        visual_ids: Sequence[UUID],
+        values: Mapping[str, Any],
+        n_displayed_dimensions: int,
+        scene_ids: Sequence[UUID],
+        source_id: UUID,
+        emit: Callable[[Any], None],
+        show: Callable[[str, int | None, Mapping[str, Any]], None],
+        show_composite: Callable[[bool], None],
+        show_rows: Callable[[], None],
+    ) -> None:
+        self.visual_ids: tuple[UUID, ...] = tuple(visual_ids)
+        # A MaskedImage's rows follow their own 2D/3D rule.
+        self.masked = bool(values.get("masked", False))
+        # Each page's render mode, by channel index; ``None`` is the single
+        # page.
+        self._render_modes: dict[int | None, str] = {
+            None: str(values["single"].get("render_mode", "")),
+            **{
+                int(channel): str(mode.get("render_mode", ""))
+                for channel, mode in values["channels"].items()
+            },
+        }
+        self._n_displayed_dimensions = validate_n_displayed_dimensions(
+            n_displayed_dimensions
+        )
+        self._scene_ids = tuple(scene_ids)
+        self._source_id = source_id
+        self._emit = emit
+        self._show = weak_callback(show)
+        self._show_composite = weak_callback(show_composite)
+        self._show_rows = weak_callback(show_rows)
+
+    @property
+    def n_displayed_dimensions(self) -> int:
+        """How many dimensions the scene displays, as the rows assume (2 or 3)."""
+        return self._n_displayed_dimensions
+
+    @n_displayed_dimensions.setter
+    def n_displayed_dimensions(self, value: int) -> None:
+        self._n_displayed_dimensions = validate_n_displayed_dimensions(value)
+        self._show_rows()
+
+    def row_shown(self, page: str, channel: int | None, field: str) -> bool:
+        """Whether a row is shown now (the rule is `row_visible`).
+
+        *page* may also be ``"composite"``: a row below the channels that
+        serves all of them, such as the attenuation.
+        """
+        if page == "composite":
+            modes = [m for index, m in self._render_modes.items() if index is not None]
+        else:
+            modes = [self._render_modes.get(channel, "")]
+        return row_visible(
+            field, modes, self._n_displayed_dimensions, masked=self.masked
+        )
+
+    def subscription_specs(
+        self,
+        on_changed: Callable[[Any], None],
+        on_dims_changed: Callable[[DimsChangedEvent], None],
+    ) -> list[SubscriptionSpec]:
+        """One subscription per inbound event type per visual, one per scene.
+
+        Both handlers are the widget's own methods that call the editor's
+        method of the same name (see `FieldEditor.subscription_specs`).
+        """
+        specs: list[SubscriptionSpec] = []
+        for event_type in INBOUND_EVENT_TYPES:
+            specs.extend(group_specs(event_type, on_changed, self.visual_ids))
+        specs.extend(group_specs(DimsChangedEvent, on_dims_changed, self._scene_ids))
+        return specs
+
+    # -- widget -> model ------------------------------------------------------
+
+    def edit(
+        self, page: str, field: str, value: Any, channel: int | None = None
+    ) -> None:
+        """Send *value*, in control terms: one update event per visual."""
+        if field == "render_mode":
+            self._set_render_mode(channel, value)
+        for visual_id in self.visual_ids:
+            self._emit(
+                image_update_event(
+                    self._source_id, visual_id, page, field, value, channel
+                )
+            )
+
+    def set_composite(self, composite: bool) -> None:
+        """Ask for the composite or the single mode; go back if it is refused."""
+        composite = bool(composite)
+        try:
+            for visual_id in self.visual_ids:
+                self._emit(
+                    ImageCompositeUpdateEvent(self._source_id, visual_id, composite)
+                )
+        except Exception:
+            self._show_composite(not composite)
+            raise
+
+    # -- model -> widget ------------------------------------------------------
+
+    def on_changed(self, event: Any) -> None:
+        """The model changed: show it, unless the change is this widget's own."""
+        if event.source_id == self._source_id:
+            return
+        target = inbound_target(event)
+        if target is None:
+            return
+        page, channel, field, value = target
+        if page == "composite":
+            self._show_composite(value)
+            return
+        if field is None:
+            # The whole single model was replaced.
+            values = mode_values(value)
+            values.pop("visible", None)
+        else:
+            values = {field: value}
+        self._show(page, channel, values)
+        if "render_mode" in values and channel in self._render_modes:
+            self._set_render_mode(channel, values["render_mode"])
+
+    def on_dims_changed(self, event: DimsChangedEvent) -> None:
+        """Follow a scene's switch between 2D and 3D display."""
+        if not event.displayed_axes_changed:
+            return
+        n = displayed_dimensions(event.dims_state)
+        if n is not None and n != self._n_displayed_dimensions:
+            self.n_displayed_dimensions = n
+
+    def _set_render_mode(self, channel: int | None, mode: str) -> None:
+        self._render_modes[channel] = str(mode)
+        self._show_rows()

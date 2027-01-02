@@ -20,15 +20,19 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, get_args
 
+from cellier._weak_callback import weak_callback
 from cellier.events import (
     AppearanceChangedEvent,
     AppearanceUpdateEvent,
+    SubscriptionSpec,
     VisualVisibilityChangedEvent,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from uuid import UUID
+
+    from cellier.gui._overlay_fields import OverlayFieldSpec
 
 
 class _NoMatch:
@@ -137,73 +141,84 @@ def normalize_visual_ids(visual_id: UUID | Sequence[UUID]) -> tuple[UUID, ...]:
     return (visual_id,)
 
 
-class VisualIdGroup:
-    """Mixin: drive one visual or a whole sibling group in lock-step.
+class FieldEditor:
+    """The toolkit-neutral half of a single-field control.
 
-    A ``Viewer`` gives a control one visual; an ``OrthoViewer`` gives it the
-    four panel visuals that share a data store, and the control must keep them
-    equal.  the per-channel list established the shape and this generalises it
-    to the appearance and AABB widgets:
+    Drives one field on one target or on a group of them: a ``Viewer`` gives
+    a control one visual, an ``OrthoViewer`` the panel siblings that share a
+    data store.  The control hears from every target, not only the first, so
+    it stays right when a sibling is written by something else.
 
-    1. ``visual_id`` accepts a ``UUID`` or a sequence of them;
-    2. one ``SubscriptionSpec`` per id -- subscribe-to-*all*, so the control
-       stays correct when a sibling is written by something other than itself.
-       Subscribing only to the first would make "panel 0 represents the group"
-       a load-bearing invariant with no way to self-heal;
-    3. one update event per id on every edit.
+    The editor holds *show* weakly.  The control holds the editor, and a cycle
+    between the two would keep a closed Qt control in memory until the garbage
+    collector runs.
 
-    A user edit therefore produces N echoes rather than one.  They are dropped
-    by the ``source_id`` filter, and any that survive apply idempotently --
-    pinned for appearance and for AABB by
-    ``tests/convenience/test_cleanup_assumptions.py``.
-
-    Mix in **before** the toolkit base so the plain-``object`` MRO stays first:
-
-        class AnywidgetAABBWidget(VisualIdGroup, CellierAnyWidget): ...
+    Parameters
+    ----------
+    spec : AppearanceFieldSpec or OverlayFieldSpec
+        The field: how it is heard from and written.
+    target_ids : Sequence[UUID]
+        The visuals or overlays edited together.  One update is sent per
+        target.
+    source_id : UUID
+        The widget's id, stamped on each edit.
+    emit : Callable[[Any], None]
+        Sends an edit (the widget's ``changed.emit``).
+    show : Callable[[Any], None]
+        Puts a value into the control without sending it back.
     """
 
-    _visual_ids: tuple[UUID, ...]
+    def __init__(
+        self,
+        spec: AppearanceFieldSpec | OverlayFieldSpec,
+        target_ids: Sequence[UUID],
+        source_id: UUID,
+        emit: Callable[[Any], None],
+        show: Callable[[Any], None],
+    ) -> None:
+        self.spec = spec
+        self.target_ids: tuple[UUID, ...] = tuple(target_ids)
+        self._source_id = source_id
+        self._emit = emit
+        self._show = weak_callback(show)
 
-    def _init_visual_ids(self, visual_id: UUID | Sequence[UUID]) -> None:
-        """Normalise and store the driven ids.  Call from ``__init__``."""
-        self._visual_ids = normalize_visual_ids(visual_id)
+    def subscription_specs(
+        self, handler: Callable[[Any], None]
+    ) -> list[SubscriptionSpec]:
+        """One inbound subscription per target.
 
-    @property
-    def visual_ids(self) -> tuple[UUID, ...]:
-        """The visual ids this widget drives, always as a tuple."""
-        return self._visual_ids
-
-    @property
-    def _visual_id(self) -> UUID:
-        """The first driven id.
-
-        Kept so single-visual call sites and tests written before the group
-        form read the same attribute they always did.
+        Parameters
+        ----------
+        handler : Callable[[Any], None]
+            The widget's own method that passes each event to `on_changed`.
+            The bus keeps a control alive through it: with the editor's
+            method there, a control that only its layout shows would be
+            freed while still on screen.
         """
-        return self._visual_ids[0]
+        return group_specs(self.spec.inbound_event_type, handler, self.target_ids)
 
-    def _group_specs(self, event_type: type, handler) -> list:
-        """One inbound subscription per driven id."""
-        from cellier.events import SubscriptionSpec
+    def edit(self, value: Any) -> None:
+        """Send *value*: one update event per target, built by the spec."""
+        for target_id in self.target_ids:
+            self._emit(self.spec.outbound_event(self._source_id, target_id, value))
 
-        return [
-            SubscriptionSpec(
-                event_type=event_type, handler=handler, entity_id=visual_id
-            )
-            for visual_id in self._visual_ids
-        ]
+    def on_changed(self, event: Any) -> None:
+        """The model changed: show it, unless the change is this widget's own."""
+        if event.source_id == self._source_id:
+            return
+        value = self.spec.inbound_value(event)
+        if value is not NO_MATCH:
+            self._show(value)
 
-    def _emit_group(self, event_cls: type, field: str, value: Any) -> None:
-        """Emit one update event per driven id on ``self.changed``."""
-        for visual_id in self._visual_ids:
-            self.changed.emit(
-                event_cls(
-                    source_id=self.widget_id,
-                    visual_id=visual_id,
-                    field=field,
-                    value=value,
-                )
-            )
+
+def group_specs(
+    event_type: type, handler: Callable[[Any], None], target_ids: Sequence[UUID]
+) -> list[SubscriptionSpec]:
+    """One subscription of *handler* to *event_type* per target."""
+    return [
+        SubscriptionSpec(event_type=event_type, handler=handler, entity_id=target_id)
+        for target_id in target_ids
+    ]
 
 
 # ── Reading a control's shape off the model ─────────────────────────────────
@@ -361,13 +376,16 @@ def field_widget_class(kind: str, toolkit: str) -> type:
     """Return the layer-3 class serving *kind* on *toolkit* (``qt``/``anywidget``).
 
     Raises ``KeyError`` for a kind with no single-field control, which is the
-    renderer's cue to fall back to its bespoke builder table.
+    renderer's cue to fall back to its bespoke builder table, and ``ValueError`` for an
+    unknown toolkit.
     """
     stem, _title = APPEARANCE_FIELD_WIDGETS[kind]
     if toolkit == "qt":
         import cellier.gui.qt.visuals as module
 
         return getattr(module, f"Qt{stem}")
-    import cellier.gui.anywidget.visuals as module
+    if toolkit == "anywidget":
+        import cellier.gui.anywidget.visuals as module
 
-    return getattr(module, f"Anywidget{stem}")
+        return getattr(module, f"Anywidget{stem}")
+    raise ValueError(f"Unknown toolkit {toolkit!r}. Expected 'qt' or 'anywidget'.")

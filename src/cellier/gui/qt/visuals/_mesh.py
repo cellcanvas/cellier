@@ -15,7 +15,8 @@ from uuid import uuid4
 
 from psygnal import Signal
 
-from cellier.gui._appearance_fields import VisualIdGroup
+from cellier._weak_callback import weak_callback
+from cellier.gui._appearance_fields import normalize_visual_ids
 from cellier.gui._mesh_section import (
     MESH_SECTION_TITLE,
     MeshSectionEditor,
@@ -130,7 +131,7 @@ class QtFlatShadingToggle(QtToggle):
     _default_value: ClassVar[bool] = False
 
 
-class QtMeshSectionControls(VisualIdGroup):
+class QtMeshSectionControls:
     """How a mesh is drawn in a 2D view: every ``MeshSectionConfig`` field.
 
     One row per field: the outline on or off, the fill on or off, the
@@ -195,7 +196,6 @@ class QtMeshSectionControls(VisualIdGroup):
         from cellier.gui.qt.visuals._chrome import titled_group
 
         self.widget_id = uuid4()
-        self._init_visual_ids(visual_id)
 
         content = QWidget(parent)
         column = QVBoxLayout(content)
@@ -203,25 +203,34 @@ class QtMeshSectionControls(VisualIdGroup):
         form = QFormLayout()
         column.addLayout(form)
 
+        self._editor = MeshSectionEditor(
+            normalize_visual_ids(visual_id),
+            section,
+            self.widget_id,
+            self.changed.emit,
+            self._show,
+        )
+        # The slots are lambdas that hold the editor weakly: Qt keeps a lambda
+        # out of the garbage collector's sight, and through the editor it
+        # would keep this control for good.
+        edit = weak_callback(self._editor.edit)
         self._inputs: dict[str, Any] = {}
         for field in mesh_section_fields():
             name = field.name
             if field.kind == "bool":
                 widget = QCheckBox(content)
-                widget.toggled.connect(lambda v, n=name: self._editor.edit(n, v))
+                widget.toggled.connect(lambda v, n=name: edit(n, v))
             elif field.kind == "choice":
                 widget = QComboBox(content)
                 widget.addItems(list(field.choices))
-                widget.currentTextChanged.connect(
-                    lambda v, n=name: self._editor.edit(n, v)
-                )
+                widget.currentTextChanged.connect(lambda v, n=name: edit(n, v))
             else:
                 widget = QDoubleSpinBox(content)
                 widget.setRange(field.minimum, field.maximum)
                 widget.setSingleStep(field.step)
                 widget.setDecimals(1)
                 widget.setSuffix(" px")
-                widget.valueChanged.connect(lambda v, n=name: self._editor.edit(n, v))
+                widget.valueChanged.connect(lambda v, n=name: edit(n, v))
             self._inputs[name] = widget
             form.addRow(field.label, widget)
             widget.setToolTip(field.tooltip)
@@ -243,9 +252,6 @@ class QtMeshSectionControls(VisualIdGroup):
             self.DEFAULT_TITLE if title is None else title, content, self._holder
         )
         holder_layout.addWidget(self._group)
-        self._editor = MeshSectionEditor(
-            self._visual_ids, section, self.widget_id, self.changed.emit, self._show
-        )
         self._show(dict(section), "")
         self._visibility = SectionVisibility(
             displayed_dimensions, self._group.setVisible
@@ -277,6 +283,11 @@ class QtMeshSectionControls(VisualIdGroup):
     def input(self, field: str):
         """The control for one field (for tests and scripting)."""
         return self._inputs[field]
+
+    @property
+    def visual_ids(self) -> tuple[UUID, ...]:
+        """The visual ids this widget drives, always as a tuple."""
+        return self._editor.visual_ids
 
     def close(self) -> None:
         """Emit ``closed`` to trigger bus unsubscription via the controller."""

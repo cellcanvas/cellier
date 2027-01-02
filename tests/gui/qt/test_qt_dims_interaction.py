@@ -118,7 +118,7 @@ def test_a_drag_emits_begin_ticks_flush_then_end(qtbot, axis):
     assert len(ticks) >= 2  # the leading edge, and the flush
     assert all(interactive for _kind, _positions, interactive in ticks)
     assert not control._slider_dirty
-    assert not control._scope_open
+    assert not control._editor.dragging
     # The press may come after the first tick (a superqt press nudges the
     # value first); nothing may assume it comes before.
     assert kinds.index("begin") <= 1

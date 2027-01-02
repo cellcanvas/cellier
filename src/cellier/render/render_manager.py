@@ -11,11 +11,11 @@ from uuid import uuid4
 import numpy as np
 
 import cellier._qtasyncio_compat  # noqa: F401  (PySide6 task patches)
+from cellier._weak_callback import weak_callback
 from cellier.events._events import ViewRay, _CanvasRawPointerEvent
 from cellier.render._cancellable_reads import CancellableReads
 from cellier.render._clipping import expand_rendered_plane, reduce_clipping_planes
 from cellier.render._config import RenderManagerConfig, UpdateMode
-from cellier.render._gpu_lifetime import weak_callback
 from cellier.render._render_planes import expand_rendered_frame, rendered_plane_frame
 from cellier.render._scene_config import VisualRenderConfig
 from cellier.render._visual_lut import (

@@ -624,7 +624,7 @@ class GaussianSplatEditor:
         show: Callable[[str], None],
         displayed: Mapping[UUID, int] | None = None,
     ) -> None:
-        self._visual_ids = tuple(visual_ids)
+        self.visual_ids = tuple(visual_ids)
         self.model = model
         self._source_id = source_id
         self._emit = emit
@@ -657,7 +657,7 @@ class GaussianSplatEditor:
                 GaussianSplatChannelsChangedEvent,
                 GaussianSplatHighlightChangedEvent,
             )
-            for visual_id in self._visual_ids
+            for visual_id in self.visual_ids
         ]
         specs += [
             SubscriptionSpec(DimsChangedEvent, self.on_dims_changed, entity_id=scene_id)
@@ -673,7 +673,7 @@ class GaussianSplatEditor:
             self._send(
                 [
                     GaussianSplatContrastFitUpdateEvent(
-                        self._source_id, self._visual_ids, self.model.fit_percentile
+                        self._source_id, self.visual_ids, self.model.fit_percentile
                     )
                 ]
             )
@@ -705,7 +705,7 @@ class GaussianSplatEditor:
             highlight = self.model.highlight()
             events = [
                 GaussianSplatHighlightUpdateEvent(me, i, highlight)
-                for i in self._visual_ids
+                for i in self.visual_ids
             ]
         elif head == "channel":
             number, _, field = rest.partition(".")
@@ -715,14 +715,12 @@ class GaussianSplatEditor:
                 value = tuple(value)
             events = [
                 ChannelAppearanceUpdateEvent(me, i, int(number), field, value)
-                for i in self._visual_ids
+                for i in self.visual_ids
             ]
         else:
             if row == "extra_sigma":
                 value = tuple(value) if any(value) else None
-            events = [
-                AppearanceUpdateEvent(me, i, row, value) for i in self._visual_ids
-            ]
+            events = [AppearanceUpdateEvent(me, i, row, value) for i in self.visual_ids]
         for event in events:
             self._emit(event)
 

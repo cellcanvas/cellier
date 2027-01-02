@@ -16,7 +16,7 @@ from __future__ import annotations
 
 # Each builder takes ``visual_ids`` -- one id on a ``Viewer``, the four panel
 # siblings on an ``OrthoViewer``.  Every widget below accepts either shape via
-# ``VisualIdGroup``, so the fan-out costs the builders nothing.
+# ``normalize_visual_ids``, so the fan-out costs the builders nothing.
 
 
 def _qt_image(spec, visual_ids, controller):

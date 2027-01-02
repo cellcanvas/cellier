@@ -17,7 +17,7 @@ from uuid import uuid4
 import traitlets
 from psygnal import Signal
 
-from cellier.gui._appearance_fields import VisualIdGroup
+from cellier.gui._appearance_fields import normalize_visual_ids
 from cellier.gui._mesh_section import (
     MESH_SECTION_TITLE,
     MeshSectionEditor,
@@ -136,7 +136,7 @@ class AnywidgetFlatShadingToggle(AnywidgetToggle):
     _default_value: ClassVar[bool] = False
 
 
-class AnywidgetMeshSectionControls(VisualIdGroup, CellierAnyWidget):
+class AnywidgetMeshSectionControls(CellierAnyWidget):
     """How a mesh is drawn in a 2D view: every ``MeshSectionConfig`` field.
 
     The notebook counterpart of `cellier.gui.qt.visuals.QtMeshSectionControls`: one
@@ -192,9 +192,12 @@ class AnywidgetMeshSectionControls(VisualIdGroup, CellierAnyWidget):
             fields=[field._asdict() for field in mesh_section_fields()], **kwargs
         )
         self.widget_id = uuid4()
-        self._init_visual_ids(visual_id)
         self._editor = MeshSectionEditor(
-            self._visual_ids, section, self.widget_id, self.changed.emit, self._show
+            normalize_visual_ids(visual_id),
+            section,
+            self.widget_id,
+            self.changed.emit,
+            self._show,
         )
         self._show(dict(section), "")
         self._visibility = SectionVisibility(displayed_dimensions, self._set_shown)
@@ -207,6 +210,11 @@ class AnywidgetMeshSectionControls(VisualIdGroup, CellierAnyWidget):
     def widget(self) -> AnywidgetMeshSectionControls:
         """An ``AnyWidget`` is itself the embeddable element."""
         return self
+
+    @property
+    def visual_ids(self) -> tuple[UUID, ...]:
+        """The visual ids this widget drives, always as a tuple."""
+        return self._editor.visual_ids
 
     def close(self) -> None:
         """Unsubscribe from the bus and release the widget."""

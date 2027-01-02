@@ -519,8 +519,11 @@ def _toggled_to_2d(gui: str):
         panel._on_toggle_click(None)
         displayed, label = tuple(panel.displayed_axes), panel.label
     else:
-        panel._on_toggle_click()
-        displayed, label = tuple(panel._displayed_axes), panel._toggle_button.text()
+        panel._editor.toggle()
+        displayed, label = (
+            tuple(panel._editor.displayed_axes),
+            panel._toggle_button.text(),
+        )
     return viewer.scene.dims.selection, displayed, label, centre
 
 
@@ -631,7 +634,7 @@ def _xyz_panel(gui: str, displayed: tuple[str, ...]):
             panel._on_toggle_click(None)
 
     else:
-        click = panel._on_toggle_click
+        click = panel._editor.toggle
     return viewer, canvas, click
 
 

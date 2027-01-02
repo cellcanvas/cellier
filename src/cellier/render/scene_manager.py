@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pygfx as gfx
 
-from cellier.render._gpu_lifetime import weak_callback
+from cellier._weak_callback import weak_callback
 from cellier.render._scene_config import VisualRenderConfig
 from cellier.render._spaces import data_slice_positions, visual_covers_position
 from cellier.render.scheduling import is_chunked_visual

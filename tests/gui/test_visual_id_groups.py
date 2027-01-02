@@ -1,12 +1,12 @@
 """The sequence form on the pre-existing appearance and AABB widgets.
 
-Every widget that used to hold a single ``self._visual_id`` now accepts a
+Every widget that used to hold a single visual id now accepts a
 ``UUID`` **or** a sequence of them and drives the whole group in lock-step.
 That is what lets one dock widget serve an ``OrthoViewer``'s four sibling
 visuals.
 
 Both toolkits are covered here rather than in two parallel modules, because
-the behaviour under test is ``VisualIdGroup``'s and is shared: the widgets
+the behaviour under test is the editors' and is shared: the widgets
 differ only in how the user edit is injected.  The single-id path stays
 covered by the existing per-widget test modules, unchanged -- which is the
 point of the compatible signature.
@@ -125,7 +125,7 @@ def test_qt_a_single_uuid_still_works_unchanged(qtbot):
     widget = QtLevelOfDetailControls(visual_id)
 
     assert widget.visual_ids == (visual_id,)
-    assert widget._visual_id == visual_id
+    assert widget.visual_ids == (visual_id,)
     assert len(widget.subscription_specs()) == 1
 
 
@@ -220,7 +220,7 @@ def test_anywidget_a_single_uuid_still_works_unchanged():
     widget = AnywidgetLevelOfDetailControls(visual_id)
 
     assert widget.visual_ids == (visual_id,)
-    assert widget._visual_id == visual_id
+    assert widget.visual_ids == (visual_id,)
     assert len(widget.subscription_specs()) == 1
 
 

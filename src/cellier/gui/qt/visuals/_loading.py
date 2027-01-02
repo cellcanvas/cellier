@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from psygnal import Signal
 
-from cellier.gui._appearance_fields import VisualIdGroup
+from cellier.gui._appearance_fields import normalize_visual_ids
 from cellier.gui._loading import LOADING_TITLE, IndicatorState, LoadingIndicatorModel
 
 if TYPE_CHECKING:
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from cellier.events import LoadingProgress, SubscriptionSpec
 
 
-class QtLoadingIndicator(VisualIdGroup):
+class QtLoadingIndicator:
     """How far a multiscale visual's data has loaded.
 
     A bar of target chunks resident over needed, and a status line: the
@@ -71,7 +71,6 @@ class QtLoadingIndicator(VisualIdGroup):
         from cellier.gui.qt.visuals._chrome import titled_group
 
         self.widget_id = uuid4()
-        self._init_visual_ids(visual_id)
 
         box = QWidget(parent)
         layout = QVBoxLayout(box)
@@ -89,7 +88,7 @@ class QtLoadingIndicator(VisualIdGroup):
         )
 
         self._model = LoadingIndicatorModel(
-            self._visual_ids, initial or {}, self._show, levels
+            normalize_visual_ids(visual_id), initial or {}, self._show, levels
         )
         self._show(self._model.state)
 
@@ -109,6 +108,11 @@ class QtLoadingIndicator(VisualIdGroup):
     def text(self) -> str:
         """The status line as drawn."""
         return self._text.text()
+
+    @property
+    def visual_ids(self) -> tuple[UUID, ...]:
+        """The visual ids this widget drives, always as a tuple."""
+        return self._model.visual_ids
 
     def close(self) -> None:
         """Emit ``closed`` to trigger bus unsubscription via the controller."""

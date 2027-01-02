@@ -11,7 +11,8 @@ from uuid import uuid4
 
 from psygnal import Signal
 
-from cellier.gui._appearance_fields import VisualIdGroup
+from cellier._weak_callback import weak_callback
+from cellier.gui._appearance_fields import normalize_visual_ids
 from cellier.gui._clipping_planes import (
     CLIPPING_PLANES_TITLE,
     GIZMO_TOOLTIP,
@@ -63,6 +64,18 @@ class _PlaneRow:
         self._span = 1.0
         editor = owner._editor
         self._editor = editor
+        # The slots are lambdas that hold the editor weakly: Qt keeps a lambda
+        # out of the garbage collector's sight, and through the editor it
+        # would keep the whole control for good.
+        set_enabled = weak_callback(editor.set_enabled)
+        set_gizmo = weak_callback(editor.set_gizmo)
+        flip = weak_callback(editor.flip)
+        remove = weak_callback(editor.remove)
+        set_component = weak_callback(editor.set_component)
+        set_depth = weak_callback(editor.set_depth)
+        set_outline_enabled = weak_callback(editor.set_outline_enabled)
+        set_outline_color = weak_callback(editor.set_outline_color)
+        on_facing = weak_callback(self._on_facing)
         self.widget = QWidget(parent)
         grid = QGridLayout(self.widget)
         grid.setContentsMargins(0, 2, 0, 6)
@@ -70,7 +83,7 @@ class _PlaneRow:
 
         self.enabled = QCheckBox(f"Plane {index + 1}", self.widget)
         self.enabled.setToolTip("Whether this plane clips. It stays in the list.")
-        self.enabled.toggled.connect(lambda v: editor.set_enabled(self.index, v))
+        self.enabled.toggled.connect(lambda v: set_enabled(index, v))
 
         # Drawn from what the controller says, not from the click: one
         # canvas has one gizmo, so switching one on switches another off.
@@ -78,14 +91,14 @@ class _PlaneRow:
         self.gizmo.setCheckable(True)
         self.gizmo.setToolTip(GIZMO_TOOLTIP)
         self.gizmo.setVisible(editor.has_gizmo)
-        self.gizmo.clicked.connect(lambda on: editor.set_gizmo(self.index, on))
+        self.gizmo.clicked.connect(lambda on: set_gizmo(index, on))
 
         self.flip = QPushButton("Flip", self.widget)
         self.flip.setToolTip("Keep the other side of the plane.")
-        self.flip.clicked.connect(lambda: editor.flip(self.index))
+        self.flip.clicked.connect(lambda: flip(index))
 
         self.remove = QPushButton("Remove", self.widget)
-        self.remove.clicked.connect(lambda: editor.remove(self.index))
+        self.remove.clicked.connect(lambda: remove(index))
 
         header = QHBoxLayout()
         header.addWidget(self.enabled)
@@ -119,9 +132,7 @@ class _PlaneRow:
                 button.setToolTip(
                     f"Cut across {name} and keep the side toward {side} {name}."
                 )
-                button.clicked.connect(
-                    lambda _checked, a=axis, s=sign: self._on_facing(a, s)
-                )
+                button.clicked.connect(lambda _checked, a=axis, s=sign: on_facing(a, s))
                 buttons.addWidget(button)
                 self.facing[(axis, sign)] = button
             grid.addLayout(buttons, 1, column, Qt.AlignmentFlag.AlignCenter)
@@ -132,9 +143,7 @@ class _PlaneRow:
             component.setSingleStep(0.1)
             component.setKeyboardTracking(False)
             component.setToolTip(f"The normal's entry on {name}.")
-            component.valueChanged.connect(
-                lambda v, a=axis: editor.set_component(self.index, a, v)
-            )
+            component.valueChanged.connect(lambda v, a=axis: set_component(index, a, v))
             grid.addWidget(component, 2, column)
             grid.setColumnStretch(column, 1)
             self.components.append(component)
@@ -153,7 +162,7 @@ class _PlaneRow:
         self.position.setRange(-1e9, 1e9)
         self.position.setKeyboardTracking(False)
         self.position.setToolTip(self._tooltip)
-        self.position.valueChanged.connect(lambda v: editor.set_depth(self.index, v))
+        self.position.valueChanged.connect(lambda v: set_depth(index, v))
         #: Whether the number is drawn as a plane's outside the box.
         self.outside = False
 
@@ -166,8 +175,8 @@ class _PlaneRow:
         #: The outline's check box and colour button.
         self.outline = OutlineInputs(
             self.widget,
-            lambda on: editor.set_outline_enabled(self.index, on),
-            lambda color: editor.set_outline_color(self.index, color),
+            lambda on: set_outline_enabled(index, on),
+            lambda color: set_outline_color(index, color),
         )
         grid.addWidget(self.outline.enabled, 4, 0)
         grid.addLayout(self.outline.layout, 4, 1, 1, n_axes)
@@ -239,7 +248,7 @@ class _PlaneRow:
                 widget.blockSignals(False)
 
 
-class QtClippingPlanesControls(VisualIdGroup):
+class QtClippingPlanesControls:
     """A visual's clipping planes: one row per plane, and an add button.
 
     Each row has an enabled checkbox, a flip button, a remove button, the
@@ -323,7 +332,6 @@ class QtClippingPlanesControls(VisualIdGroup):
         from cellier.gui.qt.visuals._chrome import titled_group
 
         self.widget_id = uuid4()
-        self._init_visual_ids(visual_id)
 
         self._content = QWidget(parent)
         column = QVBoxLayout(self._content)
@@ -347,7 +355,7 @@ class QtClippingPlanesControls(VisualIdGroup):
             self.DEFAULT_TITLE if title is None else title, self._content, parent
         )
         self._editor = ClippingPlanesEditor(
-            self._visual_ids,
+            normalize_visual_ids(visual_id),
             coordinate_system,
             axis_names,
             bounds,
@@ -361,7 +369,8 @@ class QtClippingPlanesControls(VisualIdGroup):
             gizmo_plane=gizmo_plane,
             gizmo_blocked=gizmo_blocked,
         )
-        self._add.clicked.connect(lambda: self._editor.add())
+        add = weak_callback(self._editor.add)
+        self._add.clicked.connect(lambda: add())
         self._show(self._editor.rows, "")
 
     # -- Public interface ------------------------------------------------------
@@ -389,6 +398,11 @@ class QtClippingPlanesControls(VisualIdGroup):
     def _row(self, index: int) -> _PlaneRow:
         """The widgets of plane *index* (for tests)."""
         return self._rows[index]
+
+    @property
+    def visual_ids(self) -> tuple[UUID, ...]:
+        """The visual ids this widget drives, always as a tuple."""
+        return self._editor.visual_ids
 
     def close(self) -> None:
         """Emit ``closed`` to trigger bus unsubscription via the controller."""

@@ -4,9 +4,8 @@ The overlay widgets reuse the appearance widgets' layer-2 controls -- toggle,
 spin box, combo, colour picker -- unchanged, and differ only in how a change
 travels: an overlay field is heard from on ``OverlayChangedEvent`` and written
 with ``OverlayUpdateEvent``, keyed by the overlay's id rather than a visual's.
-`OverlayFieldSpec` says exactly that, and `OverlayFieldMixin`
-swaps it in, so a layer-3 overlay class is a mixin, a layer-2 base, a field
-path and a label.
+`OverlayFieldSpec` says exactly that, so a layer-3 overlay class is a layer-2
+base with ``_make_spec = OverlayFieldSpec``, a field path and a label.
 
 Field names are **dotted paths** on the overlay model: ``"visible"`` for the
 overlay's own flag, ``"appearance.color"`` for an appearance field.  The
@@ -68,32 +67,15 @@ class OverlayFieldSpec:
         )
 
 
-class OverlayFieldMixin:
-    """Mixin: make a layer-2 appearance control drive an overlay field.
+OVERLAY_IDS = property(
+    lambda control: control.visual_ids,
+    doc="The overlay ids this widget drives, always as a tuple.",
+)
+"""The ``overlay_ids`` property of an overlay control.
 
-    Mix in **before** the layer-2 base so its ``_make_spec`` wins:
-
-        class QtOverlayVisibleToggle(OverlayFieldMixin, QtToggle):
-            _field = "visible"
-            _label = "Visible"
-
-    The constructor's first argument is then an overlay id (or a sequence of
-    them) rather than a visual id.
-    """
-
-    _field: ClassVar[str]
-    _label: ClassVar[str]
-    _visual_ids: tuple[UUID, ...]
-
-    @classmethod
-    def _make_spec(cls) -> OverlayFieldSpec:
-        """Return the overlay spec for this class's field."""
-        return OverlayFieldSpec(name=cls._field, label=cls._label)
-
-    @property
-    def overlay_ids(self) -> tuple[UUID, ...]:
-        """The overlay ids this widget drives, always as a tuple."""
-        return self._visual_ids
+A control's base class calls its targets ``visual_ids``.  Each overlay control
+says ``overlay_ids = OVERLAY_IDS`` to offer them under their own name as well.
+"""
 
 
 OVERLAY_FIELD_WIDGETS: dict[str, tuple[str, str]] = {
@@ -155,12 +137,16 @@ def overlay_field_widget_class(field: str, toolkit: str) -> type:
     ------
     KeyError
         For a field with no overlay control.
+    ValueError
+        For an unknown toolkit.
     """
     stem, _title = OVERLAY_FIELD_WIDGETS[field]
     if toolkit == "qt":
         import cellier.gui.qt.overlays as module
 
         return getattr(module, f"Qt{stem}")
-    import cellier.gui.anywidget.overlays as module
+    if toolkit == "anywidget":
+        import cellier.gui.anywidget.overlays as module
 
-    return getattr(module, f"Anywidget{stem}")
+        return getattr(module, f"Anywidget{stem}")
+    raise ValueError(f"Unknown toolkit {toolkit!r}. Expected 'qt' or 'anywidget'.")

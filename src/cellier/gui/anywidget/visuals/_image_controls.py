@@ -20,34 +20,27 @@ from uuid import uuid4
 import traitlets
 from psygnal import Signal
 
-from cellier.events import (
-    DimsChangedEvent,
-    ImageCompositeUpdateEvent,
-    SubscriptionSpec,
-)
-from cellier.gui._appearance_fields import VisualIdGroup
+from cellier.gui._appearance_fields import normalize_visual_ids
 from cellier.gui._image_controls import (
     ATTENUATION_MODES,
-    INBOUND_EVENT_TYPES,
     MIN_WIDTH_RANGE,
     THRESHOLD_MODES,
-    displayed_dimensions,
-    image_update_event,
-    inbound_target,
-    mode_values,
+    ImageControlsEditor,
     validate_n_displayed_dimensions,
 )
 from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
     from uuid import UUID
+
+    from cellier.events import DimsChangedEvent, SubscriptionSpec
 
 _STATIC = Path(__file__).parent / "static"
 
 
-class AnywidgetImageControls(VisualIdGroup, CellierAnyWidget):
+class AnywidgetImageControls(CellierAnyWidget):
     """Bidirectional image appearance control for the anywidget GUI.
 
     One control per image visual (or per group of ``OrthoViewer`` panel
@@ -192,17 +185,32 @@ class AnywidgetImageControls(VisualIdGroup, CellierAnyWidget):
             choices=dict(values.get("choices") or {}),
             **kwargs,
         )
-        self._scene_ids = tuple(scene_ids)
         self.widget_id = uuid4()
-        self._init_visual_ids(visual_id)
+        self._editor = ImageControlsEditor(
+            normalize_visual_ids(visual_id),
+            values,
+            n_displayed_dimensions,
+            scene_ids,
+            self.widget_id,
+            self.changed.emit,
+            self._show,
+            self._show_composite,
+            self._show_dimensions,
+        )
         self._applying = False
         self.observe(self._on_dict_change, names=["shared", "single", "channels"])
         self.observe(self._on_composite_change, names="composite")
+        self.observe(self._on_dimensions_set, names="n_displayed_dimensions")
 
     @property
     def widget(self) -> AnywidgetImageControls:
         """An ``AnyWidget`` is itself the embeddable element."""
         return self
+
+    @property
+    def visual_ids(self) -> tuple[UUID, ...]:
+        """The visual ids this widget drives, always as a tuple."""
+        return self._editor.visual_ids
 
     def close(self) -> None:
         """Unsubscribe from the bus and release the widget."""
@@ -210,33 +218,14 @@ class AnywidgetImageControls(VisualIdGroup, CellierAnyWidget):
         close_aux_widgets(self)
         super().close()
 
-    def subscription_specs(self) -> list:
+    def subscription_specs(self) -> list[SubscriptionSpec]:
         """One subscription per inbound event type per driven visual.
 
         Plus one ``DimsChangedEvent`` subscription per followed scene.
         """
-        specs = []
-        for event_type in INBOUND_EVENT_TYPES:
-            specs.extend(self._group_specs(event_type, self._on_event))
-        specs.extend(
-            SubscriptionSpec(
-                event_type=DimsChangedEvent,
-                handler=self._on_dims_changed,
-                entity_id=scene_id,
-            )
-            for scene_id in self._scene_ids
-        )
-        return specs
+        return self._editor.subscription_specs(self._on_event, self._on_dims_changed)
 
     # ── widget -> model ─────────────────────────────────────────────────
-
-    def _emit(self, page: str, field: str, value: Any, channel: int | None = None):
-        for visual_id in self._visual_ids:
-            self.changed.emit(
-                image_update_event(
-                    self.widget_id, visual_id, page, field, value, channel
-                )
-            )
 
     def _on_dict_change(self, change) -> None:
         if self._applying:
@@ -248,25 +237,16 @@ class AnywidgetImageControls(VisualIdGroup, CellierAnyWidget):
                 previous = old.get(key, {})
                 for field, value in fields.items():
                     if previous.get(field) != value:
-                        self._emit("channel", field, value, int(key))
+                        self._editor.edit("channel", field, value, int(key))
             return
         for field, value in new.items():
             if old.get(field) != value:
-                self._emit(change["name"], field, value)
+                self._editor.edit(change["name"], field, value)
 
     def _on_composite_change(self, change) -> None:
         if self._applying:
             return
-        try:
-            for visual_id in self._visual_ids:
-                self.changed.emit(
-                    ImageCompositeUpdateEvent(
-                        self.widget_id, visual_id, bool(change["new"])
-                    )
-                )
-        except Exception:
-            self._set_trait("composite", bool(change["old"]))
-            raise
+        self._editor.set_composite(change["new"])
 
     # ── model -> widget ─────────────────────────────────────────────────
 
@@ -277,34 +257,33 @@ class AnywidgetImageControls(VisualIdGroup, CellierAnyWidget):
         finally:
             self._applying = False
 
-    def _on_dims_changed(self, event) -> None:
-        """Follow a scene's switch between 2D and 3D display."""
-        if not event.displayed_axes_changed:
-            return
-        n = displayed_dimensions(event.dims_state)
-        if n is not None:
-            self.n_displayed_dimensions = n
+    def _on_dims_changed(self, event: DimsChangedEvent) -> None:
+        self._editor.on_dims_changed(event)
+
+    def _show_dimensions(self) -> None:
+        self.n_displayed_dimensions = self._editor.n_displayed_dimensions
+
+    def _on_dimensions_set(self, change) -> None:
+        """Keep the editor on the trait, which anyone may set."""
+        if change["new"] != self._editor.n_displayed_dimensions:
+            self._editor.n_displayed_dimensions = change["new"]
 
     def _on_event(self, event) -> None:
-        if event.source_id == self.widget_id:
-            return
-        target = inbound_target(event)
-        if target is None:
-            return
-        page, channel, field, value = target
-        if page == "composite":
-            self._set_trait("composite", value)
-        elif page == "single" and field is None:
-            replaced = mode_values(value)
-            replaced.pop("visible", None)
-            self._set_trait("single", {**self.single, **replaced})
-        elif page in ("shared", "single"):
-            current = getattr(self, page)
-            if field in current or page == "single":
-                self._set_trait(page, {**current, field: value})
-        elif page == "channel":
+        self._editor.on_changed(event)
+
+    def _show_composite(self, composite: bool) -> None:
+        self._set_trait("composite", composite)
+
+    def _show(self, page: str, channel: int | None, values: Mapping[str, Any]) -> None:
+        if page == "channel":
             key = str(channel)
             if key in self.channels:
-                channels = {k: dict(v) for k, v in self.channels.items()}
-                channels[key][field] = value
-                self._set_trait("channels", channels)
+                merged = {**self.channels[key], **values}
+                self._set_trait("channels", {**self.channels, key: merged})
+            return
+        current = getattr(self, page)
+        if page == "shared":
+            # Only the rows this control was built with.
+            values = {k: v for k, v in values.items() if k in current}
+        if values:
+            self._set_trait(page, {**current, **values})

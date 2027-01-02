@@ -1,10 +1,10 @@
 """Overlay controls (qt).
 
-Layer 3 for overlays: each class is the overlay mixin, a layer-2 control
-type from ``cellier.gui.qt.visuals._base``, a dotted field path and a label.  The
-mixin swaps the bus contract -- ``OverlayChangedEvent`` in,
-``OverlayUpdateEvent`` out, keyed by overlay id -- and everything else is the
-appearance controls' own behaviour (``cellier.gui._overlay_fields``).
+Layer 3 for overlays: each class is a layer-2 control type from
+``cellier.gui.qt.visuals._base``, a dotted field path and a label.
+``_make_spec = OverlayFieldSpec`` swaps the bus contract --
+``OverlayChangedEvent`` in, ``OverlayUpdateEvent`` out, keyed by overlay id --
+and everything else is the appearance controls' own behaviour.
 
 Wire to the controller after construction:
 
@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import ClassVar
 
-from cellier.gui._overlay_fields import OverlayFieldMixin
+from cellier.gui._overlay_fields import OVERLAY_IDS, OverlayFieldSpec
 from cellier.gui.qt.visuals._base import (
     QtChoice,
     QtColorPicker,
@@ -25,7 +25,7 @@ from cellier.gui.qt.visuals._base import (
 )
 
 
-class QtOverlayVisibleToggle(OverlayFieldMixin, QtToggle):
+class QtOverlayVisibleToggle(QtToggle):
     """Whether the overlay is drawn.
 
     Parameters
@@ -36,12 +36,14 @@ class QtOverlayVisibleToggle(OverlayFieldMixin, QtToggle):
         Starting value -- typically read off the overlay model.
     """
 
+    overlay_ids = OVERLAY_IDS
+    _make_spec = OverlayFieldSpec
     _field: ClassVar[str] = "visible"
     _label: ClassVar[str] = "Visible"
     _default_value: ClassVar[bool] = True
 
 
-class QtOverlayColorPicker(OverlayFieldMixin, QtColorPicker):
+class QtOverlayColorPicker(QtColorPicker):
     """Line colour of a `SceneBoundingBox`.
 
     Parameters
@@ -52,12 +54,14 @@ class QtOverlayColorPicker(OverlayFieldMixin, QtColorPicker):
         Starting value -- typically read off the overlay model.
     """
 
+    overlay_ids = OVERLAY_IDS
+    _make_spec = OverlayFieldSpec
     _field: ClassVar[str] = "appearance.color"
     _label: ClassVar[str] = "Color"
     _default_value: ClassVar[tuple[float, float, float, float]] = (0.5, 0.5, 0.5, 1.0)
 
 
-class QtOverlayThicknessSpin(OverlayFieldMixin, QtFloatSpin):
+class QtOverlayThicknessSpin(QtFloatSpin):
     """Line thickness of a `SceneBoundingBox`, in screen pixels.
 
     Parameters
@@ -68,6 +72,8 @@ class QtOverlayThicknessSpin(OverlayFieldMixin, QtFloatSpin):
         Starting value -- typically read off the overlay model.
     """
 
+    overlay_ids = OVERLAY_IDS
+    _make_spec = OverlayFieldSpec
     _field: ClassVar[str] = "appearance.thickness"
     _label: ClassVar[str] = "Thickness"
     _default_value: ClassVar[float] = 1.5
@@ -75,7 +81,7 @@ class QtOverlayThicknessSpin(OverlayFieldMixin, QtFloatSpin):
     _default_step: ClassVar[float] = 0.5
 
 
-class QtOverlayCornerCombo(OverlayFieldMixin, QtChoice):
+class QtOverlayCornerCombo(QtChoice):
     """Canvas corner a `CenteredAxes2D` is anchored to.
 
     Parameters
@@ -86,6 +92,8 @@ class QtOverlayCornerCombo(OverlayFieldMixin, QtChoice):
         Starting value -- typically read off the overlay model.
     """
 
+    overlay_ids = OVERLAY_IDS
+    _make_spec = OverlayFieldSpec
     _field: ClassVar[str] = "appearance.corner"
     _label: ClassVar[str] = "Corner"
     _default_value: ClassVar[str] = "center"
@@ -98,7 +106,7 @@ class QtOverlayCornerCombo(OverlayFieldMixin, QtChoice):
     )
 
 
-class QtOverlayLengthSpin(OverlayFieldMixin, QtFloatSpin):
+class QtOverlayLengthSpin(QtFloatSpin):
     """Axis segment length of a `CenteredAxes2D`, in screen pixels.
 
     Parameters
@@ -109,6 +117,8 @@ class QtOverlayLengthSpin(OverlayFieldMixin, QtFloatSpin):
         Starting value -- typically read off the overlay model.
     """
 
+    overlay_ids = OVERLAY_IDS
+    _make_spec = OverlayFieldSpec
     _field: ClassVar[str] = "appearance.length_px"
     _label: ClassVar[str] = "Length"
     _default_value: ClassVar[float] = 60.0
@@ -116,7 +126,7 @@ class QtOverlayLengthSpin(OverlayFieldMixin, QtFloatSpin):
     _default_step: ClassVar[float] = 5.0
 
 
-class QtOverlayLineThicknessSpin(OverlayFieldMixin, QtFloatSpin):
+class QtOverlayLineThicknessSpin(QtFloatSpin):
     """Axis line thickness of a `CenteredAxes2D`, in screen pixels.
 
     Parameters
@@ -127,6 +137,8 @@ class QtOverlayLineThicknessSpin(OverlayFieldMixin, QtFloatSpin):
         Starting value -- typically read off the overlay model.
     """
 
+    overlay_ids = OVERLAY_IDS
+    _make_spec = OverlayFieldSpec
     _field: ClassVar[str] = "appearance.line_thickness_px"
     _label: ClassVar[str] = "Thickness"
     _default_value: ClassVar[float] = 2.0
@@ -134,7 +146,7 @@ class QtOverlayLineThicknessSpin(OverlayFieldMixin, QtFloatSpin):
     _default_step: ClassVar[float] = 0.5
 
 
-class QtOverlayAxisAColorPicker(OverlayFieldMixin, QtColorPicker):
+class QtOverlayAxisAColorPicker(QtColorPicker):
     """Colour of a `CenteredAxes2D`'s first axis.
 
     Parameters
@@ -145,6 +157,8 @@ class QtOverlayAxisAColorPicker(OverlayFieldMixin, QtColorPicker):
         Starting value -- typically read off the overlay model.
     """
 
+    overlay_ids = OVERLAY_IDS
+    _make_spec = OverlayFieldSpec
     _field: ClassVar[str] = "appearance.axis_a_color"
     _label: ClassVar[str] = "Axis A color"
     _default_value: ClassVar[tuple[float, float, float, float]] = (
@@ -155,7 +169,7 @@ class QtOverlayAxisAColorPicker(OverlayFieldMixin, QtColorPicker):
     )
 
 
-class QtOverlayAxisBColorPicker(OverlayFieldMixin, QtColorPicker):
+class QtOverlayAxisBColorPicker(QtColorPicker):
     """Colour of a `CenteredAxes2D`'s second axis.
 
     Parameters
@@ -166,6 +180,8 @@ class QtOverlayAxisBColorPicker(OverlayFieldMixin, QtColorPicker):
         Starting value -- typically read off the overlay model.
     """
 
+    overlay_ids = OVERLAY_IDS
+    _make_spec = OverlayFieldSpec
     _field: ClassVar[str] = "appearance.axis_b_color"
     _label: ClassVar[str] = "Axis B color"
     _default_value: ClassVar[tuple[float, float, float, float]] = (
@@ -176,7 +192,7 @@ class QtOverlayAxisBColorPicker(OverlayFieldMixin, QtColorPicker):
     )
 
 
-class QtOverlayShowLabelsToggle(OverlayFieldMixin, QtToggle):
+class QtOverlayShowLabelsToggle(QtToggle):
     """Whether a `CenteredAxes2D` draws its axis labels.
 
     Parameters
@@ -187,12 +203,14 @@ class QtOverlayShowLabelsToggle(OverlayFieldMixin, QtToggle):
         Starting value -- typically read off the overlay model.
     """
 
+    overlay_ids = OVERLAY_IDS
+    _make_spec = OverlayFieldSpec
     _field: ClassVar[str] = "appearance.show_labels"
     _label: ClassVar[str] = "Labels"
     _default_value: ClassVar[bool] = True
 
 
-class QtOverlayLabelColorPicker(OverlayFieldMixin, QtColorPicker):
+class QtOverlayLabelColorPicker(QtColorPicker):
     """Text colour of a `CenteredAxes2D`'s labels.
 
     Parameters
@@ -203,12 +221,14 @@ class QtOverlayLabelColorPicker(OverlayFieldMixin, QtColorPicker):
         Starting value -- typically read off the overlay model.
     """
 
+    overlay_ids = OVERLAY_IDS
+    _make_spec = OverlayFieldSpec
     _field: ClassVar[str] = "appearance.label_color"
     _label: ClassVar[str] = "Label color"
     _default_value: ClassVar[tuple[float, float, float, float]] = (1.0, 1.0, 1.0, 1.0)
 
 
-class QtOverlayFontSizeSpin(OverlayFieldMixin, QtFloatSpin):
+class QtOverlayFontSizeSpin(QtFloatSpin):
     """Label font size of a `CenteredAxes2D`, in screen pixels.
 
     Parameters
@@ -219,6 +239,8 @@ class QtOverlayFontSizeSpin(OverlayFieldMixin, QtFloatSpin):
         Starting value -- typically read off the overlay model.
     """
 
+    overlay_ids = OVERLAY_IDS
+    _make_spec = OverlayFieldSpec
     _field: ClassVar[str] = "appearance.font_size_px"
     _label: ClassVar[str] = "Font size"
     _default_value: ClassVar[float] = 12.0

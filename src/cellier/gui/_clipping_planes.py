@@ -572,7 +572,7 @@ class ClippingPlanesEditor:
         gizmo_plane: str | None = None,
         gizmo_blocked: Callable[[str], str] | None = None,
     ) -> None:
-        self._visual_ids = tuple(visual_ids)
+        self.visual_ids = tuple(visual_ids)
         self._coordinate_system = UUID(str(coordinate_system))
         self.axis_names = [str(name) for name in axis_names]
         self.bounds = [[float(low), float(high)] for low, high in bounds]
@@ -590,7 +590,7 @@ class ClippingPlanesEditor:
             self._gizmo = ClippingPlaneGizmoTarget(
                 *(UUID(str(value)) for value in gizmo_target)
             )
-            if self._gizmo.visual_id not in self._visual_ids:
+            if self._gizmo.visual_id not in self.visual_ids:
                 raise ValueError(
                     f"The gizmo target's visual {self._gizmo.visual_id} is not "
                     "one of the visuals this control edits."
@@ -617,7 +617,7 @@ class ClippingPlanesEditor:
             SubscriptionSpec(
                 ClippingPlanesChangedEvent, self.on_changed, entity_id=visual_id
             )
-            for visual_id in self._visual_ids
+            for visual_id in self.visual_ids
         ]
         if self._data_store_id is not None and self._bounds_source is not None:
             specs.append(
@@ -664,7 +664,7 @@ class ClippingPlanesEditor:
             if rows == self.rows:
                 return
             planes = planes_from_rows(rows, self._coordinate_system)
-            for visual_id in self._visual_ids:
+            for visual_id in self.visual_ids:
                 self._emit(
                     ClippingPlanesUpdateEvent(
                         source_id=self._source_id,

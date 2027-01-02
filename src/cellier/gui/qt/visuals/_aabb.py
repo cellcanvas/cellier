@@ -7,15 +7,17 @@ from uuid import uuid4
 
 from psygnal import Signal
 
-from cellier.events import AABBChangedEvent, AABBUpdateEvent, SubscriptionSpec
-from cellier.gui._appearance_fields import VisualIdGroup
+from cellier.gui._aabb import AABBEditor
+from cellier.gui._appearance_fields import normalize_visual_ids
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from uuid import UUID
 
+    from cellier.events import AABBChangedEvent, SubscriptionSpec
 
-class QtAABBWidget(VisualIdGroup):
+
+class QtAABBWidget:
     """Bidirectional AABB parameter controls wired to the event bus.
 
     Wraps three Qt sub-controls — a ``QCheckBox`` for *enabled*, a
@@ -82,7 +84,12 @@ class QtAABBWidget(VisualIdGroup):
 
         # ── Cellier layer ────────────────────────────────────────────────────
         self.widget_id = uuid4()
-        self._init_visual_ids(visual_id)
+        self._editor = AABBEditor(
+            normalize_visual_ids(visual_id),
+            self.widget_id,
+            self.changed.emit,
+            self._show,
+        )
         self._current_color = initial_color
 
         # ── Qt seam 1: container ─────────────────────────────────────────────
@@ -148,6 +155,11 @@ class QtAABBWidget(VisualIdGroup):
         """The bare row container inside the group."""
         return self._container
 
+    @property
+    def visual_ids(self) -> tuple[UUID, ...]:
+        """The visual ids this widget drives, always as a tuple."""
+        return self._editor.visual_ids
+
     def close(self) -> None:
         """Emit ``closed`` to trigger bus unsubscription via the controller."""
         self.closed.emit()
@@ -157,27 +169,28 @@ class QtAABBWidget(VisualIdGroup):
 
         Pass the result to ``CellierController.connect_widget``.
         """
-        return self._group_specs(AABBChangedEvent, self._on_aabb_changed)
+        return self._editor.subscription_specs(self._on_aabb_changed)
 
     # ── Cellier layer: model → widget ────────────────────────────────────────
 
-    def _on_aabb_changed(self, event) -> None:
-        if event.source_id == self.widget_id:
-            return  # echo from our own change; ignore
-        if event.field_name == "enabled":
-            self._set_enabled(event.new_value)
-        elif event.field_name == "line_width":
-            self._set_line_width(event.new_value)
-        elif event.field_name == "color":
-            self._set_color(event.new_value)
+    def _on_aabb_changed(self, event: AABBChangedEvent) -> None:
+        self._editor.on_changed(event)
+
+    def _show(self, field: str, value) -> None:
+        if field == "enabled":
+            self._set_enabled(value)
+        elif field == "line_width":
+            self._set_line_width(value)
+        elif field == "color":
+            self._set_color(value)
 
     # ── Cellier layer: widget → model ────────────────────────────────────────
 
     def _on_enabled_changed(self, value: bool) -> None:
-        self._emit_group(AABBUpdateEvent, "enabled", value)
+        self._editor.edit("enabled", value)
 
     def _on_line_width_changed(self, value: float) -> None:
-        self._emit_group(AABBUpdateEvent, "line_width", value)
+        self._editor.edit("line_width", value)
 
     def _on_color_btn_clicked(self) -> None:
         from qtpy.QtGui import QColor
@@ -188,7 +201,7 @@ class QtAABBWidget(VisualIdGroup):
         if not color.isValid():
             return  # user cancelled
         css = color.name()  # e.g. "#ff00ff"
-        self._emit_group(AABBUpdateEvent, "color", css)
+        self._editor.edit("color", css)
         # Update local cache and swatch immediately — echo filtering will
         # suppress the round-tripped AABBChangedEvent.
         self._current_color = css

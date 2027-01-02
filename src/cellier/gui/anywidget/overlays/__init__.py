@@ -1,10 +1,10 @@
 """Overlay controls (anywidget).
 
-Layer 3 for overlays: each class is the overlay mixin, a layer-2 control
-type from ``cellier.gui.anywidget.visuals._base``, a dotted field path and a label.  The
-mixin swaps the bus contract -- ``OverlayChangedEvent`` in,
-``OverlayUpdateEvent`` out, keyed by overlay id -- and everything else is the
-appearance controls' own behaviour (``cellier.gui._overlay_fields``).
+Layer 3 for overlays: each class is a layer-2 control type from
+``cellier.gui.anywidget.visuals._base``, a dotted field path and a label.
+``_make_spec = OverlayFieldSpec`` swaps the bus contract --
+``OverlayChangedEvent`` in, ``OverlayUpdateEvent`` out, keyed by overlay id --
+and everything else is the appearance controls' own behaviour.
 
 Wire to the controller after construction:
 
@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import ClassVar
 
-from cellier.gui._overlay_fields import OverlayFieldMixin
+from cellier.gui._overlay_fields import OVERLAY_IDS, OverlayFieldSpec
 from cellier.gui.anywidget.visuals._base import (
     AnywidgetChoice,
     AnywidgetColorPicker,
@@ -25,7 +25,7 @@ from cellier.gui.anywidget.visuals._base import (
 )
 
 
-class AnywidgetOverlayVisibleToggle(OverlayFieldMixin, AnywidgetToggle):
+class AnywidgetOverlayVisibleToggle(AnywidgetToggle):
     """Whether the overlay is drawn.
 
     Parameters
@@ -36,12 +36,14 @@ class AnywidgetOverlayVisibleToggle(OverlayFieldMixin, AnywidgetToggle):
         Starting value -- typically read off the overlay model.
     """
 
+    overlay_ids = OVERLAY_IDS
+    _make_spec = OverlayFieldSpec
     _field: ClassVar[str] = "visible"
     _label: ClassVar[str] = "Visible"
     _default_value: ClassVar[bool] = True
 
 
-class AnywidgetOverlayColorPicker(OverlayFieldMixin, AnywidgetColorPicker):
+class AnywidgetOverlayColorPicker(AnywidgetColorPicker):
     """Line colour of a `SceneBoundingBox`.
 
     Parameters
@@ -52,12 +54,14 @@ class AnywidgetOverlayColorPicker(OverlayFieldMixin, AnywidgetColorPicker):
         Starting value -- typically read off the overlay model.
     """
 
+    overlay_ids = OVERLAY_IDS
+    _make_spec = OverlayFieldSpec
     _field: ClassVar[str] = "appearance.color"
     _label: ClassVar[str] = "Color"
     _default_value: ClassVar[tuple[float, float, float, float]] = (0.5, 0.5, 0.5, 1.0)
 
 
-class AnywidgetOverlayThicknessSpin(OverlayFieldMixin, AnywidgetFloatSpin):
+class AnywidgetOverlayThicknessSpin(AnywidgetFloatSpin):
     """Line thickness of a `SceneBoundingBox`, in screen pixels.
 
     Parameters
@@ -68,6 +72,8 @@ class AnywidgetOverlayThicknessSpin(OverlayFieldMixin, AnywidgetFloatSpin):
         Starting value -- typically read off the overlay model.
     """
 
+    overlay_ids = OVERLAY_IDS
+    _make_spec = OverlayFieldSpec
     _field: ClassVar[str] = "appearance.thickness"
     _label: ClassVar[str] = "Thickness"
     _default_value: ClassVar[float] = 1.5
@@ -75,7 +81,7 @@ class AnywidgetOverlayThicknessSpin(OverlayFieldMixin, AnywidgetFloatSpin):
     _default_step: ClassVar[float] = 0.5
 
 
-class AnywidgetOverlayCornerCombo(OverlayFieldMixin, AnywidgetChoice):
+class AnywidgetOverlayCornerCombo(AnywidgetChoice):
     """Canvas corner a `CenteredAxes2D` is anchored to.
 
     Parameters
@@ -86,6 +92,8 @@ class AnywidgetOverlayCornerCombo(OverlayFieldMixin, AnywidgetChoice):
         Starting value -- typically read off the overlay model.
     """
 
+    overlay_ids = OVERLAY_IDS
+    _make_spec = OverlayFieldSpec
     _field: ClassVar[str] = "appearance.corner"
     _label: ClassVar[str] = "Corner"
     _default_value: ClassVar[str] = "center"
@@ -98,7 +106,7 @@ class AnywidgetOverlayCornerCombo(OverlayFieldMixin, AnywidgetChoice):
     )
 
 
-class AnywidgetOverlayLengthSpin(OverlayFieldMixin, AnywidgetFloatSpin):
+class AnywidgetOverlayLengthSpin(AnywidgetFloatSpin):
     """Axis segment length of a `CenteredAxes2D`, in screen pixels.
 
     Parameters
@@ -109,6 +117,8 @@ class AnywidgetOverlayLengthSpin(OverlayFieldMixin, AnywidgetFloatSpin):
         Starting value -- typically read off the overlay model.
     """
 
+    overlay_ids = OVERLAY_IDS
+    _make_spec = OverlayFieldSpec
     _field: ClassVar[str] = "appearance.length_px"
     _label: ClassVar[str] = "Length"
     _default_value: ClassVar[float] = 60.0
@@ -116,7 +126,7 @@ class AnywidgetOverlayLengthSpin(OverlayFieldMixin, AnywidgetFloatSpin):
     _default_step: ClassVar[float] = 5.0
 
 
-class AnywidgetOverlayLineThicknessSpin(OverlayFieldMixin, AnywidgetFloatSpin):
+class AnywidgetOverlayLineThicknessSpin(AnywidgetFloatSpin):
     """Axis line thickness of a `CenteredAxes2D`, in screen pixels.
 
     Parameters
@@ -127,6 +137,8 @@ class AnywidgetOverlayLineThicknessSpin(OverlayFieldMixin, AnywidgetFloatSpin):
         Starting value -- typically read off the overlay model.
     """
 
+    overlay_ids = OVERLAY_IDS
+    _make_spec = OverlayFieldSpec
     _field: ClassVar[str] = "appearance.line_thickness_px"
     _label: ClassVar[str] = "Thickness"
     _default_value: ClassVar[float] = 2.0
@@ -134,7 +146,7 @@ class AnywidgetOverlayLineThicknessSpin(OverlayFieldMixin, AnywidgetFloatSpin):
     _default_step: ClassVar[float] = 0.5
 
 
-class AnywidgetOverlayAxisAColorPicker(OverlayFieldMixin, AnywidgetColorPicker):
+class AnywidgetOverlayAxisAColorPicker(AnywidgetColorPicker):
     """Colour of a `CenteredAxes2D`'s first axis.
 
     Parameters
@@ -145,6 +157,8 @@ class AnywidgetOverlayAxisAColorPicker(OverlayFieldMixin, AnywidgetColorPicker):
         Starting value -- typically read off the overlay model.
     """
 
+    overlay_ids = OVERLAY_IDS
+    _make_spec = OverlayFieldSpec
     _field: ClassVar[str] = "appearance.axis_a_color"
     _label: ClassVar[str] = "Axis A color"
     _default_value: ClassVar[tuple[float, float, float, float]] = (
@@ -155,7 +169,7 @@ class AnywidgetOverlayAxisAColorPicker(OverlayFieldMixin, AnywidgetColorPicker):
     )
 
 
-class AnywidgetOverlayAxisBColorPicker(OverlayFieldMixin, AnywidgetColorPicker):
+class AnywidgetOverlayAxisBColorPicker(AnywidgetColorPicker):
     """Colour of a `CenteredAxes2D`'s second axis.
 
     Parameters
@@ -166,6 +180,8 @@ class AnywidgetOverlayAxisBColorPicker(OverlayFieldMixin, AnywidgetColorPicker):
         Starting value -- typically read off the overlay model.
     """
 
+    overlay_ids = OVERLAY_IDS
+    _make_spec = OverlayFieldSpec
     _field: ClassVar[str] = "appearance.axis_b_color"
     _label: ClassVar[str] = "Axis B color"
     _default_value: ClassVar[tuple[float, float, float, float]] = (
@@ -176,7 +192,7 @@ class AnywidgetOverlayAxisBColorPicker(OverlayFieldMixin, AnywidgetColorPicker):
     )
 
 
-class AnywidgetOverlayShowLabelsToggle(OverlayFieldMixin, AnywidgetToggle):
+class AnywidgetOverlayShowLabelsToggle(AnywidgetToggle):
     """Whether a `CenteredAxes2D` draws its axis labels.
 
     Parameters
@@ -187,12 +203,14 @@ class AnywidgetOverlayShowLabelsToggle(OverlayFieldMixin, AnywidgetToggle):
         Starting value -- typically read off the overlay model.
     """
 
+    overlay_ids = OVERLAY_IDS
+    _make_spec = OverlayFieldSpec
     _field: ClassVar[str] = "appearance.show_labels"
     _label: ClassVar[str] = "Labels"
     _default_value: ClassVar[bool] = True
 
 
-class AnywidgetOverlayLabelColorPicker(OverlayFieldMixin, AnywidgetColorPicker):
+class AnywidgetOverlayLabelColorPicker(AnywidgetColorPicker):
     """Text colour of a `CenteredAxes2D`'s labels.
 
     Parameters
@@ -203,12 +221,14 @@ class AnywidgetOverlayLabelColorPicker(OverlayFieldMixin, AnywidgetColorPicker):
         Starting value -- typically read off the overlay model.
     """
 
+    overlay_ids = OVERLAY_IDS
+    _make_spec = OverlayFieldSpec
     _field: ClassVar[str] = "appearance.label_color"
     _label: ClassVar[str] = "Label color"
     _default_value: ClassVar[tuple[float, float, float, float]] = (1.0, 1.0, 1.0, 1.0)
 
 
-class AnywidgetOverlayFontSizeSpin(OverlayFieldMixin, AnywidgetFloatSpin):
+class AnywidgetOverlayFontSizeSpin(AnywidgetFloatSpin):
     """Label font size of a `CenteredAxes2D`, in screen pixels.
 
     Parameters
@@ -219,6 +239,8 @@ class AnywidgetOverlayFontSizeSpin(OverlayFieldMixin, AnywidgetFloatSpin):
         Starting value -- typically read off the overlay model.
     """
 
+    overlay_ids = OVERLAY_IDS
+    _make_spec = OverlayFieldSpec
     _field: ClassVar[str] = "appearance.font_size_px"
     _label: ClassVar[str] = "Font size"
     _default_value: ClassVar[float] = 12.0

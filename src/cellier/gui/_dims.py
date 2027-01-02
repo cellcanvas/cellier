@@ -1,5 +1,8 @@
 """Shared dims-panel logic, used by both GUI backends.
 
+`DimsEditor` is the half of a dims control that is the same in every toolkit:
+what it sends, what it hears, and the 2D/3D toggle.
+
 The 2D/3D toggle has to hand the slicer an index for every axis it is about
 to hide.  Where those indices come from is one question with one answer, and
 answering it twice is what let the two front ends drift.
@@ -7,12 +10,21 @@ answering it twice is what let the two front ends drift.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+from cellier._weak_callback import weak_callback
+from cellier.events import (
+    DimsChangedEvent,
+    DimsInteractionUpdateEvent,
+    DimsUpdateEvent,
+    SliderAxesChangedEvent,
+    SubscriptionSpec,
+)
 from cellier.gui._axis_values import DiscreteAxisValues, nearest_value_index
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
+    from uuid import UUID
 
     from cellier.gui._axis_values import AxisValues
 
@@ -83,6 +95,236 @@ class DisplayedAxesMemory:
             if candidate is not None and set(candidate) <= set(axes):
                 return candidate
         return tuple(sorted(axes)[-2:])
+
+
+def toggle_label(displayed_axes: Sequence[int]) -> str:
+    """The toggle button's text: the mode it switches to."""
+    return "Switch to 2D" if len(displayed_axes) == 3 else "Switch to 3D"
+
+
+class DimsEditor:
+    """The toolkit-neutral half of a dims control.
+
+    Holds the displayed axes, what the 2D/3D toggle goes back to, and whether
+    a slider drag is open.  Sends the control's edits and tells it what to
+    show.  Holding a drag back to one event per ``DIMS_SLIDER_THROTTLE_MS`` is
+    the control's own work, as each toolkit has its own timers.
+
+    The three *show* callbacks are held weakly.  The control holds the editor,
+    and a cycle between the two would keep a closed Qt control in memory.
+
+    Parameters
+    ----------
+    scene_id : UUID
+        The scene whose dims the control edits.
+    displayed_axes : Sequence[int]
+        The axes the scene displays now.
+    toggle_axes : tuple or None
+        ``(axes_2d, axes_3d)``: the sets the 2D/3D toggle uses for a mode the
+        scene has not shown yet.  ``None`` for a control without a toggle.
+    source_id : UUID
+        The widget's id, stamped on each edit.
+    emit : Callable[[Any], None]
+        Sends an edit (the widget's ``changed.emit``).
+    show_positions : Callable[[Mapping[int, float], Mapping[int, float]], None]
+        Shows slice positions and half-thicknesses, both by world axis.  An
+        axis missing from the first keeps its position; one missing from the
+        second has none.
+    show_displayed : Callable[[tuple[int, ...]], None]
+        Hides the sliders of these axes, and labels the toggle
+        (`toggle_label`).
+    show_slider_axes : Callable[[tuple[int, ...]], None]
+        Takes the axes that get a slider when not displayed.
+    """
+
+    def __init__(
+        self,
+        scene_id: UUID,
+        displayed_axes: Sequence[int],
+        toggle_axes: tuple[Sequence[int], Sequence[int]] | None,
+        source_id: UUID,
+        emit: Callable[[Any], None],
+        show_positions: Callable[[Mapping[int, float], Mapping[int, float]], None],
+        show_displayed: Callable[[tuple[int, ...]], None],
+        show_slider_axes: Callable[[tuple[int, ...]], None],
+    ) -> None:
+        self.scene_id = scene_id
+        self.displayed_axes: tuple[int, ...] = tuple(displayed_axes)
+        self.dragging = False
+        self._source_id = source_id
+        self._emit = emit
+        self._show_positions = weak_callback(show_positions)
+        self._show_displayed = weak_callback(show_displayed)
+        self._show_slider_axes = weak_callback(show_slider_axes)
+        self._memory: DisplayedAxesMemory | None = None
+        if toggle_axes is not None:
+            self._memory = DisplayedAxesMemory(*toggle_axes)
+            self._memory.observe(self.displayed_axes)
+        # The displayed axes the model last reported while a toggle's emit was
+        # in flight, or ``None`` if it reported none; see ``toggle``.
+        self._reported: tuple[int, ...] | None = None
+
+    @property
+    def has_toggle(self) -> bool:
+        """Whether the control offers a 2D/3D toggle."""
+        return self._memory is not None
+
+    def subscription_specs(
+        self,
+        on_changed: Callable[[DimsChangedEvent], None],
+        on_slider_axes_changed: Callable[[SliderAxesChangedEvent], None],
+    ) -> list[SubscriptionSpec]:
+        """The inbound subscriptions of a dims control, both by scene.
+
+        Both handlers are the widget's own methods, passing the event to the
+        editor's method of the same name: the bus keeps a control alive
+        through them (see `FieldEditor.subscription_specs`).
+        """
+        return [
+            SubscriptionSpec(
+                event_type=DimsChangedEvent,
+                handler=on_changed,
+                entity_id=self.scene_id,
+            ),
+            SubscriptionSpec(
+                event_type=SliderAxesChangedEvent,
+                handler=on_slider_axes_changed,
+                entity_id=self.scene_id,
+            ),
+        ]
+
+    # -- widget -> model ------------------------------------------------------
+
+    def begin_drag(self) -> None:
+        """A slider was pressed: open a dims interaction scope.
+
+        The press may come after the first tick.  Nothing depends on the
+        order: slider ticks are interactive with or without a scope.
+        """
+        if not self.dragging:
+            self.dragging = True
+            self._emit_phase("begin")
+
+    def end_drag(self) -> None:
+        """The slider was released: close the scope, if one is open.
+
+        Send the final position first.  The end plans in full, and a position
+        that lands after it would start a new scrub.
+        """
+        if self.dragging:
+            self.dragging = False
+            self._emit_phase("end")
+
+    def _emit_phase(self, phase: str) -> None:
+        self._emit(
+            DimsInteractionUpdateEvent(
+                source_id=self._source_id, scene_id=self.scene_id, phase=phase
+            )
+        )
+
+    def set_positions(self, positions: Mapping[int, float]) -> None:
+        """Send the slice positions of the axes that moved, as a scrub tick.
+
+        Only the axes that moved: the controller merges.
+        """
+        if not positions:
+            return
+        self._emit(
+            DimsUpdateEvent(
+                source_id=self._source_id,
+                scene_id=self.scene_id,
+                slice_indices=dict(positions),
+                displayed_axes=None,
+                interactive=True,
+            )
+        )
+
+    def set_thickness(
+        self, thickness: Mapping[int, float], *, interactive: bool
+    ) -> None:
+        """Send half-thicknesses, in world units.
+
+        Parameters
+        ----------
+        thickness : Mapping[int, float]
+            The axes that changed: the controller merges.
+        interactive : bool
+            A step (an arrow, the wheel) is a tick of a drag; a typed value is
+            a jump.
+        """
+        if not thickness:
+            return
+        self._emit(
+            DimsUpdateEvent(
+                source_id=self._source_id,
+                scene_id=self.scene_id,
+                slice_indices=None,
+                displayed_axes=None,
+                interactive=interactive,
+                thickness=dict(thickness),
+            )
+        )
+
+    def toggle(self) -> None:
+        """Switch between 2D and 3D; go back if the controller refuses.
+
+        Only the displayed axes are sent: every axis keeps its slice position
+        in the model whatever is displayed, so there is nothing to restore.
+        The control is switched *before* the emit, so it stays right when a
+        handler downstream of the change fails.
+        """
+        if self._memory is None:
+            return
+        previous = self.displayed_axes
+        target = self._memory.toggle_target(previous)
+        self._apply_displayed(target)
+        self._reported = None
+        try:
+            self._emit(
+                DimsUpdateEvent(
+                    source_id=self._source_id,
+                    scene_id=self.scene_id,
+                    slice_indices=None,
+                    displayed_axes=tuple(target),
+                )
+            )
+        except Exception:
+            # Refused before the model changed (a composited axis cannot be
+            # displayed): go back.  Changed and then a later handler raised:
+            # keep what the model reported.
+            self._apply_displayed(
+                previous if self._reported is None else self._reported
+            )
+            raise
+
+    # -- model -> widget ------------------------------------------------------
+
+    def on_changed(self, event: DimsChangedEvent) -> None:
+        """The scene's dims changed (by this control or anything else)."""
+        selection = event.dims_state.selection
+        displayed = tuple(selection.displayed_axes)
+        self._reported = displayed
+        # Slider values are skipped on our own echo: a drag has moved on
+        # since it sent them.  The positions ride on the event rather than on
+        # ``dims_state``: the render layer takes the region instead, but a
+        # slider that something else moved still has to resync.
+        if event.source_id != self._source_id:
+            thickness = getattr(selection, "thickness", None) or {}
+            self._show_positions(event.slice_indices, thickness)
+        # The displayed axes are applied even from our own echo: the event is
+        # the model's state, and applying it twice is harmless.
+        self._apply_displayed(displayed)
+
+    def on_slider_axes_changed(self, event: SliderAxesChangedEvent) -> None:
+        """The axes that get a slider changed."""
+        self._show_slider_axes(tuple(event.slider_axes))
+
+    def _apply_displayed(self, displayed_axes: Sequence[int]) -> None:
+        """Show *displayed_axes*, and remember them as their mode's last set."""
+        self.displayed_axes = tuple(displayed_axes)
+        if self._memory is not None:
+            self._memory.observe(self.displayed_axes)
+        self._show_displayed(self.displayed_axes)
 
 
 def default_toggle_axes(

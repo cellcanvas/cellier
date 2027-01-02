@@ -15,7 +15,7 @@ from uuid import uuid4
 import traitlets
 from psygnal import Signal
 
-from cellier.gui._appearance_fields import VisualIdGroup
+from cellier.gui._appearance_fields import normalize_visual_ids
 from cellier.gui._clipping_planes import (
     CLIPPING_PLANES_TITLE,
     ClippingPlanesEditor,
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 _STATIC = Path(__file__).parent / "static"
 
 
-class AnywidgetClippingPlanesControls(VisualIdGroup, CellierAnyWidget):
+class AnywidgetClippingPlanesControls(CellierAnyWidget):
     """A visual's clipping planes: one row per plane, and an add button.
 
     Each row has an enabled checkbox, a flip button, a remove button, the
@@ -128,9 +128,8 @@ class AnywidgetClippingPlanesControls(VisualIdGroup, CellierAnyWidget):
     ) -> None:
         super().__init__(axis_names=[*map(str, axis_names)], **kwargs)
         self.widget_id = uuid4()
-        self._init_visual_ids(visual_id)
         self._editor = ClippingPlanesEditor(
-            self._visual_ids,
+            normalize_visual_ids(visual_id),
             coordinate_system,
             axis_names,
             bounds,
@@ -160,6 +159,11 @@ class AnywidgetClippingPlanesControls(VisualIdGroup, CellierAnyWidget):
     def editor(self) -> ClippingPlanesEditor:
         """The toolkit-neutral half (for tests and scripting)."""
         return self._editor
+
+    @property
+    def visual_ids(self) -> tuple[UUID, ...]:
+        """The visual ids this widget drives, always as a tuple."""
+        return self._editor.visual_ids
 
     def close(self) -> None:
         """Unsubscribe from the bus and release the widget."""

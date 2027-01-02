@@ -9,14 +9,14 @@ from uuid import uuid4
 import traitlets
 from psygnal import Signal
 
-from cellier.events import SubscriptionSpec, TrailChangedEvent, TrailUpdateEvent
-from cellier.gui._appearance_fields import VisualIdGroup
+from cellier.gui._appearance_fields import normalize_visual_ids
 from cellier.gui._trail import (
-    TRAIL_FIELDS,
     TRAIL_LABELS,
     TRAIL_TITLE,
     TRAIL_TOOLTIPS,
+    TrailEditor,
     enabled_label,
+    window_state,
 )
 from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
@@ -26,10 +26,12 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from uuid import UUID
 
+    from cellier.events import SubscriptionSpec, TrailChangedEvent
+
 _STATIC = Path(__file__).parent / "static"
 
 
-class AnywidgetTrailControls(VisualIdGroup, CellierAnyWidget):
+class AnywidgetTrailControls(CellierAnyWidget):
     """Trail-window controls for one or more data axes of a graph visual.
 
     Mirrors ``QtTrailControls``: per offered axis, whether it has a window,
@@ -81,23 +83,28 @@ class AnywidgetTrailControls(VisualIdGroup, CellierAnyWidget):
         offered = [(int(axis), str(label)) for axis, label in axes]
         if not offered:
             raise ValueError("AnywidgetTrailControls needs at least one axis to offer.")
-        windows = {
-            axis: (trail.get(axis) or TrailConfig()).model_copy()
-            for axis, _label in offered
-        }
-        enabled = {axis: trail.get(axis) is not None for axis, _label in offered}
         super().__init__(
             axes=[
                 {"axis": axis, "label": enabled_label(label)} for axis, label in offered
             ],
-            windows=self._serialise(windows, enabled),
+            windows={
+                str(axis): window_state(
+                    trail.get(axis) or TrailConfig(), trail.get(axis) is not None
+                )
+                for axis, _label in offered
+            },
             text={"labels": dict(TRAIL_LABELS), "tooltips": dict(TRAIL_TOOLTIPS)},
             **kwargs,
         )
         self.widget_id = uuid4()
-        self._init_visual_ids(visual_id)
-        self._windows = windows
-        self._enabled = enabled
+        self._editor = TrailEditor(
+            normalize_visual_ids(visual_id),
+            [axis for axis, _label in offered],
+            trail,
+            self.widget_id,
+            self.changed.emit,
+            self._show,
+        )
         self._applying = False
         self.observe(self._on_windows_change, names="windows")
 
@@ -111,15 +118,20 @@ class AnywidgetTrailControls(VisualIdGroup, CellierAnyWidget):
     @property
     def offered_axes(self) -> tuple[int, ...]:
         """The data axes this widget offers, in display order."""
-        return tuple(entry["axis"] for entry in self.axes)
+        return self._editor.axes
 
     def is_enabled(self, axis: int) -> bool:
         """Whether *axis* currently has a window."""
-        return self._enabled[axis]
+        return self._editor.is_enabled(axis)
 
     def window(self, axis: int) -> TrailConfig:
         """The window *axis* has, or last had before it was switched off."""
-        return self._windows[axis].model_copy()
+        return self._editor.window(axis)
+
+    @property
+    def visual_ids(self) -> tuple[UUID, ...]:
+        """The visual ids this widget drives, always as a tuple."""
+        return self._editor.visual_ids
 
     def close(self) -> None:
         """Unsubscribe from the bus and release the widget."""
@@ -129,21 +141,19 @@ class AnywidgetTrailControls(VisualIdGroup, CellierAnyWidget):
 
     def subscription_specs(self) -> list[SubscriptionSpec]:
         """One ``TrailChangedEvent`` subscription per driven visual."""
-        return self._group_specs(TrailChangedEvent, self._on_trail_changed)
+        return self._editor.subscription_specs(self._on_trail_changed)
 
     # ── model -> widget ──────────────────────────────────────────────────────
 
     def _on_trail_changed(self, event: TrailChangedEvent) -> None:
-        if event.source_id == self.widget_id:
-            return  # echo from our own change; ignore
-        for axis in self._windows:
-            window = event.trail.get(axis)
-            if window is not None:
-                self._windows[axis] = window.model_copy()
-            self._enabled[axis] = window is not None
+        self._editor.on_changed(event)
+
+    def _show(self) -> None:
         self._applying = True
         try:
-            self.windows = self._serialise(self._windows, self._enabled)
+            self.windows = {
+                str(axis): self._editor.state(axis) for axis in self._editor.axes
+            }
         finally:
             self._applying = False
 
@@ -158,42 +168,12 @@ class AnywidgetTrailControls(VisualIdGroup, CellierAnyWidget):
             if previous == state:
                 continue
             axis = int(key)
-            if axis not in self._windows:
+            if axis not in self._editor.axes:
                 continue
-            self._windows[axis] = self._windows[axis].model_copy(
-                update={
-                    "before": float(state.get("before", 0.0)),
-                    "after": float(state.get("after", 0.0)),
-                    "fade": bool(state.get("fade", False)),
-                }
+            self._editor.edit(
+                axis,
+                enabled=bool(state.get("enabled", False)),
+                before=float(state.get("before", 0.0)),
+                after=float(state.get("after", 0.0)),
+                fade=bool(state.get("fade", False)),
             )
-            on = bool(state.get("enabled", False))
-            was_on = self._enabled[axis]
-            self._enabled[axis] = on
-            if on or was_on:
-                self._emit(axis, self._windows[axis] if on else None)
-
-    def _emit(self, axis: int, window: TrailConfig | None) -> None:
-        for visual_id in self._visual_ids:
-            # A copy per visual: the controller wires handlers to the config
-            # object it adopts, so visuals must never share one.
-            self.changed.emit(
-                TrailUpdateEvent(
-                    source_id=self.widget_id,
-                    visual_id=visual_id,
-                    axis=axis,
-                    config=None if window is None else window.model_copy(),
-                )
-            )
-
-    @staticmethod
-    def _serialise(
-        windows: Mapping[int, TrailConfig], enabled: Mapping[int, bool]
-    ) -> dict:
-        return {
-            str(axis): {
-                "enabled": bool(enabled[axis]),
-                **{field: getattr(window, field) for field in TRAIL_FIELDS},
-            }
-            for axis, window in windows.items()
-        }

@@ -15,7 +15,7 @@ from uuid import uuid4
 import traitlets
 from psygnal import Signal
 
-from cellier.gui._appearance_fields import VisualIdGroup
+from cellier.gui._appearance_fields import normalize_visual_ids
 from cellier.gui._render_planes import RENDER_PLANES_TITLE, RenderPlanesEditor
 from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
@@ -37,7 +37,7 @@ def _pair(value: Any, size: int) -> list | None:
     return list(value)
 
 
-class AnywidgetRenderPlanesControls(VisualIdGroup, CellierAnyWidget):
+class AnywidgetRenderPlanesControls(CellierAnyWidget):
     """A visual's render planes: one row per plane, and an add button.
 
     The planes a visual in the ``"plane"`` render mode draws its data on.
@@ -126,10 +126,9 @@ class AnywidgetRenderPlanesControls(VisualIdGroup, CellierAnyWidget):
     ) -> None:
         super().__init__(**kwargs)
         self.widget_id = uuid4()
-        self._init_visual_ids(visual_id)
         self._shown: dict[str, Any] = {}
         self._editor = RenderPlanesEditor(
-            self._visual_ids,
+            normalize_visual_ids(visual_id),
             coordinate_system,
             axis_ids,
             axis_names,
@@ -165,6 +164,11 @@ class AnywidgetRenderPlanesControls(VisualIdGroup, CellierAnyWidget):
     def refresh(self) -> None:
         """Read the scene's state again (whether the control is disabled)."""
         self._editor.refresh()
+
+    @property
+    def visual_ids(self) -> tuple[UUID, ...]:
+        """The visual ids this widget drives, always as a tuple."""
+        return self._editor.visual_ids
 
     def close(self) -> None:
         """Unsubscribe from the bus and release the widget."""

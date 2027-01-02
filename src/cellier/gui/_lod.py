@@ -116,7 +116,7 @@ class LodConfigEditor:
         emit: Callable[[LodConfigUpdateEvent], None],
         show: Callable[[dict[str, Any], str], None],
     ) -> None:
-        self._visual_ids = tuple(visual_ids)
+        self.visual_ids = tuple(visual_ids)
         self.config: dict[str, Any] = dict(lod)
         self._source_id = source_id
         self._emit = emit
@@ -126,7 +126,7 @@ class LodConfigEditor:
         """One ``LodConfigChangedEvent`` subscription per visual."""
         return [
             SubscriptionSpec(LodConfigChangedEvent, self.on_changed, entity_id=vid)
-            for vid in self._visual_ids
+            for vid in self.visual_ids
         ]
 
     def edit(self, field: str, value: Any) -> None:
@@ -134,7 +134,7 @@ class LodConfigEditor:
         if self.config.get(field) == value:
             return
         try:
-            for visual_id in self._visual_ids:
+            for visual_id in self.visual_ids:
                 self._emit(
                     LodConfigUpdateEvent(
                         source_id=self._source_id,
