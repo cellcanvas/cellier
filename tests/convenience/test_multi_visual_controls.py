@@ -29,6 +29,7 @@ from cellier.data.image._image_memory_store import ImageMemoryStore
 from cellier.scene.dims import spatial_axes
 from cellier.visuals import InMemoryImageSingleAppearance
 from cellier.visuals._image_memory import InMemoryImageAppearance
+from tests._terminal_case import TERMINAL
 
 _PANELS = ("xy", "xz", "yz", "vol")
 
@@ -197,7 +198,7 @@ def test_a_dropped_viewer_is_not_kept_alive_by_its_controller():
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(params=["qt", "jupyter"])
+@pytest.fixture(params=["qt", "jupyter", TERMINAL])
 def toolkit(request):
     """``(gui, host class)`` for one toolkit."""
     if request.param == "qt":
@@ -206,6 +207,10 @@ def toolkit(request):
         from cellier.convenience._hosts import QtLayoutHost
 
         return "qt", QtLayoutHost
+    if request.param == "terminal":
+        from cellier.convenience._terminal_host import TextualHost
+
+        return "terminal", TextualHost
     pytest.importorskip("anywidget")
     from cellier.convenience._hosts import JupyterHost
 
@@ -226,6 +231,8 @@ def _assert_shows(dock, root, gui: str) -> None:
     shown = ([dock.selector] if dock.selector is not None else []) + dock.widgets
     if gui == "qt":
         assert all(root.isAncestorOf(item.widget) for item in shown)
+    elif gui == "terminal":
+        assert [w for w in root.waiting if w.display] == [i.widget for i in shown]
     else:
         assert list(root.children) == [item.widget for item in shown]
 
@@ -235,6 +242,8 @@ def _assert_placeholder(root, gui: str, text: str) -> None:
         from qtpy.QtWidgets import QLabel
 
         assert text in [label.text() for label in root.findChildren(QLabel)]
+    elif gui == "terminal":
+        assert [str(w.content) for w in root.waiting if w.display] == [text]
     else:
         assert list(root.children) == []
         assert root.title == text

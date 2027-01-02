@@ -32,6 +32,9 @@ EXACT_AFTER_S = 0.35
 #: twice as long each time, up to the second number.
 ANSWER_TIMEOUT_S = 1.0
 ASK_AGAIN_S = 5.0
+#: Inside tmux no answer mostly means a hidden pane, and asking costs nothing
+#: then; the picture should be there soon after the pane is.
+ASK_AGAIN_IN_TMUX_S = 0.5
 #: A refused picture is sent again after these, and then at the last interval.
 REFUSED_S = (0.0, 0.1, 0.5, 2.0, 5.0, 15.0)
 #: Input is handed over this often while a draw has to wait.
@@ -74,6 +77,10 @@ class Surface(Protocol):
 
     def write(self, text: str) -> None:
         """Write *text* between other output, not inside it.  Returns at once."""
+        ...
+
+    def repaint(self) -> None:
+        """Paint the placeholder cells again: they show another picture now."""
         ...
 
 
@@ -174,6 +181,13 @@ class TextualTerminalRenderCanvas(BaseRenderCanvas):
         """What shows this canvas now, or ``None``."""
         return self._surface
 
+    @property
+    def picture_number(self) -> int | None:
+        """The number that placeholder cells name, inside tmux."""
+        if self._last_number is None and self._numbers is not None:
+            return self._numbers.pictures[0]
+        return self._last_number
+
     def attach(self, surface: Surface) -> None:
         """Show the canvas on *surface*.  Call it with the loop running.
 
@@ -232,8 +246,13 @@ class TextualTerminalRenderCanvas(BaseRenderCanvas):
 
         The terminal may have lost it, or it belongs somewhere else now.
         """
-        if self._surface is None or self._is_closed:
+        if self._surface is None or self._is_closed or self._numbers is None:
             return
+        link = self._surface.link
+        if link.settings.layer == "cells":
+            # Ends a picture of which only the first envelopes arrived.  The
+            # terminal would take the next one for the rest of it.
+            self._surface.write(link.graphics(delete([self._numbers.question])))
         if self._frame is None:
             self.request_draw()
             return
@@ -369,7 +388,8 @@ class TextualTerminalRenderCanvas(BaseRenderCanvas):
                 frame[round(top * height) : round(bottom * height), columns, 3] = 0
         sent = _Sent()
         self._on_their_way.append(sent)
-        options = {"exact": exact, "holes": bool(covered), "quiet": False}
+        quiet = settings.layer == "cells"
+        options = {"exact": exact, "holes": bool(covered), "quiet": quiet}
         shape = frame.shape[:2]
         if transport.executor is None:
             parts, sent.block = transport.pack(frame, **options)
@@ -402,9 +422,15 @@ class TextualTerminalRenderCanvas(BaseRenderCanvas):
         assert surface is not None and numbers is not None
         link, place = surface.link, surface.place()
         old, behind = self._last_number, []
-        number = self._next_number()
+        answer = number = self._next_number()
         keys = f"a=T,i={number},p=1,C=1"
-        if link.settings.layer == "above":
+        if link.settings.layer == "cells":
+            enlarge = True
+            keys = f"a=T,i={number},U=1,q=2"
+            busy = {other.number for other in self._on_their_way}
+            answer = next(n for n in numbers.answers if n not in busy)
+            behind = [question(answer)]
+        elif link.settings.layer == "above":
             self._held.add(number)
             keys += ",z=0"
             *_, width, height = link.size()
@@ -422,10 +448,17 @@ class TextualTerminalRenderCanvas(BaseRenderCanvas):
             keys += f",c={place.columns},r={place.rows}"
         self._last_number = number
         commands = link.graphics([*parts.commands(keys), *behind])
-        # The cursor is put back: the text side relies on where it is.
-        text = f"\x1b7\x1b[{place.row};{place.column}H{commands}\x1b8"
+        if link.settings.layer == "cells":
+            text = commands
+        else:
+            # The cursor is put back: the text side relies on where it is.
+            text = f"\x1b7\x1b[{place.row};{place.column}H{commands}\x1b8"
         surface.write(text)
-        sent.number, sent.written = number, time.perf_counter()
+        if link.settings.layer == "cells" and number != old:
+            # Painted after this write; until then they show the old picture,
+            # which stays until its number comes round again.
+            surface.repaint()
+        sent.number, sent.written = answer, time.perf_counter()
         self.traffic = self.traffic._replace(
             encode_ms=1e3 * (sent.written - sent.started), size=len(text)
         )
@@ -540,7 +573,8 @@ class TextualTerminalRenderCanvas(BaseRenderCanvas):
         self.traffic = self.traffic._replace(waiting=True)
         commands = [question(self._numbers.question)]
         self._surface.write(self._surface.link.graphics(commands))
-        wait = min(ASK_AGAIN_S, 2 * waited)
+        in_tmux = self._surface.link.settings.layer == "cells"
+        wait = ASK_AGAIN_IN_TMUX_S if in_tmux else min(ASK_AGAIN_S, 2 * waited)
         self._start_timer("answer", wait, self._ask_whether_there, wait)
 
     def _stop_waiting(self) -> None:

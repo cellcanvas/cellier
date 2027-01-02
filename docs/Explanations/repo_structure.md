@@ -62,7 +62,7 @@ The Cellier models are in several modules grouped by their functionality.
 
 There are two main view modules: `cellier.gui` and `cellier.render`. `cellier.gui` contains the code for creating the graphical user interface widgets. `cellier.render` contains the code for the rendering backend and canvas.
 
-Within `cellier.gui` there are two implementations of the GUI: `cellier.gui.qt` for the Qt implementation and `cellier.gui.anywidget` for the Anywidget implementation. In general, `cellier.gui.qt` is used for standalone applications while `cellier.gui.anywidget` is used for notebooks such as Jupyter Lab and Marimo. There are some common GUI code in `cellier.gui` such as the protocols and utility functions.
+Within `cellier.gui` there are three implementations of the GUI: `cellier.gui.qt` for the Qt implementation, `cellier.gui.anywidget` for the Anywidget implementation and `cellier.gui.terminal` for terminals, built on Textual. In general, `cellier.gui.qt` is used for standalone applications while `cellier.gui.anywidget` is used for notebooks such as Jupyter Lab and Marimo and `cellier.gui.terminal` is used in a shell or at an IPython prompt, also over ssh. There are some common GUI code in `cellier.gui` such as the protocols and utility functions.
 
 Currently `cellier.render` only contains the `pygfx` implementation. In the future there may be other implementations.
 

@@ -96,8 +96,8 @@ OVERLAY_FIELD_WIDGETS: dict[str, tuple[str, str]] = {
 }
 """Field path -> (class stem, title) for every overlay control.
 
-Both toolkits resolve a widget by prefixing the stem with ``Qt`` or
-``Anywidget``.  Keyed by field path rather than by overlay type: two overlay
+Each toolkit resolves a widget by prefixing the stem with ``Qt``, ``Anywidget``
+or ``Terminal``.  Keyed by field path rather than by overlay type: two overlay
 types spelling a field alike share its control.
 """
 
@@ -131,7 +131,9 @@ def overlay_field_value(overlay: Any, field: str) -> Any:
 
 
 def overlay_field_widget_class(field: str, toolkit: str) -> type:
-    """Return the class serving overlay *field* on *toolkit* (``qt``/``anywidget``).
+    """Return the class serving overlay *field* on *toolkit*.
+
+    *toolkit* is ``"qt"``, ``"anywidget"`` or ``"terminal"``.
 
     Raises
     ------
@@ -149,4 +151,10 @@ def overlay_field_widget_class(field: str, toolkit: str) -> type:
         import cellier.gui.anywidget.overlays as module
 
         return getattr(module, f"Anywidget{stem}")
-    raise ValueError(f"Unknown toolkit {toolkit!r}. Expected 'qt' or 'anywidget'.")
+    if toolkit == "terminal":
+        import cellier.gui.terminal.overlays as module
+
+        return getattr(module, f"Terminal{stem}")
+    raise ValueError(
+        f"Unknown toolkit {toolkit!r}. Expected 'qt', 'anywidget' or 'terminal'."
+    )

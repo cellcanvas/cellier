@@ -1,4 +1,4 @@
-"""Show a viewer: in a Qt window or a notebook cell.
+"""Show a viewer: in a Qt window, a notebook cell or a terminal.
 
 Each function is named for two things: whether it waits, and where the viewer
 appears.  ``run_*`` runs the event loop itself and waits until the viewer is
@@ -30,6 +30,7 @@ from cellier.convenience._startup import StartupState, StartupTracker
 from cellier.events._bus import fire_registered
 
 if TYPE_CHECKING:
+    import asyncio
     from collections.abc import Iterator
 
     from PySide6.QtWidgets import QWidget
@@ -39,6 +40,9 @@ if TYPE_CHECKING:
     from cellier.convenience._viewer import Viewer
     from cellier.convenience.layout._spec import Layout
     from cellier.events import SubscriptionHandle
+    from cellier.gui.terminal._app import ViewerApp
+    from cellier.gui.terminal._link import TerminalLink, TransportName
+    from cellier.gui.terminal._split import Direction
 
     ViewerLike = Viewer | OrthoViewer
 
@@ -46,6 +50,11 @@ FitMode = Literal["ready", "immediate", "none"]
 
 #: Starts a timer: seconds and a callback in, a function that stops it out.
 CallLater = Callable[[float, Callable[[], None]], Callable[[], None]]
+
+#: Seconds that closing a viewer waits for its terminal.
+_CLOSE_TIMEOUT_S = 5.0
+#: Seconds that `show_terminal` waits for the layout to be there.
+_OPEN_TIMEOUT_S = 10.0
 
 #: Seconds before startup is reported stalled.  Long enough that slow
 #: remote data is not maligned, short enough to notice within one look.
@@ -213,8 +222,65 @@ class NotebookViewerHandle:
         return ""
 
 
+class TerminalViewerHandle:
+    """A viewer on a terminal, as `show_terminal` returns it."""
+
+    def __init__(self, viewer: ViewerLike) -> None:
+        self._showing = _Showing(viewer, self.close)
+        # What runs its app, where `show_terminal` started it.
+        self._task: asyncio.Task | None = None
+
+    @property
+    def is_open(self) -> bool:
+        """Whether the viewer is still on the terminal."""
+        return self._showing.is_open
+
+    def close(self) -> None:
+        """Take the viewer off the terminal; it can be shown again."""
+        self._showing.closed()
+        # The pane is given back by the time this returns, unless this runs on
+        # the loop that has to do it.
+        if self._task is not None and not self._task.done():
+            _run_for_a_while(self._task, _CLOSE_TIMEOUT_S)
+
+    def update(self, seconds: float = 0.05) -> None:
+        """Let the viewer draw and load for a moment, from inside a long cell.
+
+        At a prompt it otherwise waits until the cell is done.  In a cell that
+        awaits, use ``await asyncio.sleep(...)`` instead.
+
+        Parameters
+        ----------
+        seconds : float
+            How long.
+
+        Raises
+        ------
+        RuntimeError
+            If the event loop is running, so that it cannot be run here.
+        """
+        import asyncio
+
+        from cellier.gui.terminal._loop import viewer_loop
+
+        loop = viewer_loop()
+        if loop.is_running():
+            raise RuntimeError(
+                "update() is for code that does not await. Here the viewer goes on "
+                "during `await asyncio.sleep(...)`."
+            )
+        loop.run_until_complete(asyncio.sleep(seconds))
+
+    def __repr__(self) -> str:
+        return f"<{type(self).__name__} {'open' if self.is_open else 'closed'}>"
+
+
 #: The functions that show each ``gui``.
-_SHOWN_BY = {"qt": "run_qt() or show_qt()", "anywidget": "show_notebook()"}
+_SHOWN_BY = {
+    "qt": "run_qt() or show_qt()",
+    "anywidget": "show_notebook()",
+    "terminal": "run_terminal() or show_terminal()",
+}
 
 
 def _check_gui(viewer: ViewerLike, gui: str, function: str) -> None:
@@ -732,6 +798,400 @@ def show_notebook(
     )
     handle._showing.on_closed(startup.cancel)
     return handle
+
+
+# ---------------------------------------------------------------------------
+# Terminal
+# ---------------------------------------------------------------------------
+
+
+def run_terminal(
+    viewer: ViewerLike,
+    layout: Layout,
+    *,
+    fit: FitMode | None = None,
+    on_ready: Callable[[], None] | None = None,
+    stall_timeout: float | None = _DEFAULT_STALL_TIMEOUT,
+    transport: TransportName | None = None,
+    pixel_ratio: float | None = None,
+    in_flight: int | None = None,
+) -> None:
+    """Show *viewer* in the terminal this runs in and wait until it is closed.
+
+    Works in Ghostty and in VS Code's terminal, also over ssh, and in tmux
+    inside Ghostty.  It takes over the terminal and gives it back as it was.
+    Close it with ``q``; Ctrl+C closes it too and raises ``KeyboardInterrupt``.
+    At an IPython prompt it takes the prompt's place meanwhile; `show_terminal`
+    puts the viewer beside it.
+
+    What is printed meanwhile goes to a log file, whose path is shown at the
+    end if anything was.
+
+    Parameters
+    ----------
+    viewer : Viewer or OrthoViewer
+        The viewer, made with ``gui="terminal"``.
+    layout : Layout
+        The canvases and the controls round them.
+    fit : "ready", "immediate", "none" or None
+        When to fit the camera; see `run_qt`.
+    on_ready : Callable[[], None] or None
+        Called once, when the first data of every scene is on the GPU.
+    stall_timeout : float or None
+        Seconds before startup is reported stalled through
+        ``viewer.on_startup_stalled``.  ``None`` disables the check.
+    transport : "shared_memory", "text" or None
+        How pictures reach the terminal.  ``None`` uses shared memory where the
+        terminal can open it, which needs this machine, and text elsewhere.
+    pixel_ratio : float or None
+        Screen pixels per logical pixel.  A smaller one draws larger text and
+        thicker lines.  ``None`` is 2, and 1 in VS Code.
+    in_flight : int or None
+        Pictures that may be on their way at once, 1 to 3.  ``None`` is 1 with
+        shared memory and 3 with text.
+
+    Raises
+    ------
+    ValueError
+        If the viewer was made for another ``gui``.
+    RuntimeError
+        If the viewer is on the screen already, if this does not run in a
+        terminal, or if the terminal cannot show pictures.
+    """
+    import os
+
+    from cellier.gui.terminal._link import TerminalLink
+    from cellier.gui.terminal._loop import viewer_loop
+
+    _check_gui(viewer, "terminal", "run_terminal")
+    _check_not_open(viewer)
+    try:
+        device = os.ttyname(0)
+    except OSError:
+        raise RuntimeError(
+            "run_terminal() needs a terminal to draw in, and the input of this "
+            "program is not one."
+        ) from None
+    loop = viewer_loop()
+    if loop.is_running():
+        raise RuntimeError(
+            "run_terminal() runs the event loop itself, and one is running here "
+            "already. Use show_terminal()."
+        )
+    link = TerminalLink(
+        device, transport=transport, pixel_ratio=pixel_ratio, in_flight=in_flight
+    )
+    signals = _TerminalSignals(loop)
+
+    async def until_closed() -> bool:
+        handle, app = _open_terminal(
+            viewer,
+            layout,
+            link,
+            fit=fit,
+            on_ready=on_ready,
+            stall_timeout=stall_timeout,
+        )
+        signals.start(handle, app)
+        try:
+            await app.run_on_terminal()
+        finally:
+            handle.close()
+        return app.interrupted
+
+    with _output_to_file(), signals:
+        try:
+            interrupted = loop.run_until_complete(until_closed())
+        finally:
+            link.close()
+    signals.pass_on()
+    if interrupted:
+        raise KeyboardInterrupt
+
+
+def show_terminal(
+    viewer: ViewerLike,
+    layout: Layout,
+    *,
+    split: Direction = "right",
+    fit: FitMode | None = None,
+    on_ready: Callable[[], None] | None = None,
+    stall_timeout: float | None = _DEFAULT_STALL_TIMEOUT,
+    transport: TransportName | None = None,
+    pixel_ratio: float | None = None,
+    in_flight: int | None = None,
+) -> TerminalViewerHandle:
+    """Show *viewer* in a second terminal pane and return to the prompt.
+
+    For IPython in a terminal.  It turns on ``%gui asyncio`` if nothing is on
+    yet, so that the viewer runs while the prompt waits for input, and edits at
+    the prompt show in the pane.  The picture waits while a cell runs; see
+    ``handle.update()``.
+
+    The pane is one that ``cellier-pane`` runs in and waits.  Without one,
+    it is opened: in Ghostty on macOS, and inside tmux.  Elsewhere, as in VS
+    Code and over ssh, this prints what to run in a second terminal and waits
+    for it.
+
+    Parameters
+    ----------
+    viewer : Viewer or OrthoViewer
+        The viewer, made with ``gui="terminal"``.
+    layout : Layout
+        The canvases and the controls round them.
+    split : "right", "left", "up" or "down"
+        Where a pane that is opened goes.
+    fit : "ready", "immediate", "none" or None
+        When to fit the camera; see `run_qt`.
+    on_ready : Callable[[], None] or None
+        Called once, when the first data of every scene is on the GPU.
+    stall_timeout : float or None
+        Seconds before startup is reported stalled through
+        ``viewer.on_startup_stalled``.  ``None`` disables the check.
+    transport, pixel_ratio, in_flight
+        See `run_terminal`.
+
+    Returns
+    -------
+    TerminalViewerHandle
+        With ``is_open``, ``close()`` and ``update()``.  The viewer stays on
+        its pane until it is closed, also if the handle is not kept.
+
+    Raises
+    ------
+    ValueError
+        If the viewer was made for another ``gui``.
+    RuntimeError
+        If the viewer is on the screen already, if nothing here runs an event
+        loop (then use `run_terminal`), or if the pane cannot show pictures.
+    """
+    import atexit
+
+    from cellier.gui.terminal._link import TerminalLink
+    from cellier.gui.terminal._loop import viewer_loop
+    from cellier.gui.terminal._pane import claim_pane
+
+    _check_gui(viewer, "terminal", "show_terminal")
+    _check_not_open(viewer)
+    _join_the_prompts_loop()
+    pane = claim_pane(split)
+    try:
+        link = TerminalLink(
+            pane.device,
+            tmux=pane.tmux,
+            transport=transport,
+            pixel_ratio=pixel_ratio,
+            in_flight=in_flight,
+        )
+    except BaseException:
+        pane.release()
+        raise
+    handle, app = _open_terminal(
+        viewer,
+        layout,
+        link,
+        fit=fit,
+        on_ready=on_ready,
+        stall_timeout=stall_timeout,
+    )
+
+    async def until_closed() -> None:
+        try:
+            await app.run_on_terminal()
+        finally:
+            handle._showing.closed()
+            link.close()
+            pane.release()
+
+    loop = viewer_loop()
+    task = handle._task = loop.create_task(until_closed(), name="cellier viewer")
+    atexit.register(handle.close)
+    task.add_done_callback(lambda _task: atexit.unregister(handle.close))
+    if not loop.is_running():
+        # So that a layout that cannot be made fails here, and not later.
+        started = loop.create_task(app.started.wait())
+        _run_for_a_while(task, _OPEN_TIMEOUT_S, started)
+        started.cancel()
+    if task.done():
+        task.result()
+    else:
+        task.add_done_callback(_print_failure)
+    return handle
+
+
+def _run_for_a_while(
+    task: asyncio.Task, seconds: float, *or_until: asyncio.Task
+) -> None:
+    """Run the loop until one of the tasks is done, if it is not running."""
+    import asyncio
+
+    loop = task.get_loop()
+    if loop.is_running() or loop.is_closed():
+        return
+    loop.run_until_complete(
+        asyncio.wait(
+            {task, *or_until}, timeout=seconds, return_when=asyncio.FIRST_COMPLETED
+        )
+    )
+
+
+def _print_failure(task: asyncio.Task) -> None:
+    """Show what ended a viewer beside the prompt; nobody waits for it."""
+    import traceback
+
+    if not task.cancelled() and task.exception() is not None:
+        traceback.print_exception(task.exception())
+
+
+def _join_the_prompts_loop() -> None:
+    """Let asyncio run where this code runs, or raise when nothing can run it."""
+    import asyncio
+
+    with suppress(RuntimeError):
+        asyncio.get_running_loop()
+        return
+    ipython = sys.modules.get("IPython")
+    shell = None if ipython is None else ipython.get_ipython()
+    if shell is None or hasattr(shell, "kernel"):
+        raise RuntimeError(
+            "show_terminal() needs an event loop, and nothing here runs one. In a "
+            "script use run_terminal()."
+        )
+    if shell.simple_prompt:
+        raise RuntimeError(
+            "This IPython runs with its simple prompt, which runs no event loop "
+            "while it waits. It does so with --simple-prompt, and when its input, "
+            "output or errors do not go to a terminal."
+        )
+    if shell.active_eventloop is None:
+        shell.enable_gui("asyncio")
+    elif shell.active_eventloop != "asyncio":
+        raise RuntimeError(
+            f"%gui {shell.active_eventloop} is on, and show_terminal() needs %gui "
+            "asyncio. Run `%gui` and then show_terminal() again."
+        )
+
+
+def _open_terminal(
+    viewer: ViewerLike,
+    layout: Layout,
+    link: TerminalLink,
+    *,
+    fit: FitMode | None,
+    on_ready: Callable[[], None] | None,
+    stall_timeout: float | None,
+) -> tuple[TerminalViewerHandle, ViewerApp]:
+    """Make the app that shows *viewer* on *link*, and start the viewer in it."""
+    from cellier.convenience._terminal_host import TextualHost
+    from cellier.convenience.layout._anywidget_renderer import _RenderView
+    from cellier.convenience.layout._walk import render_layout
+    from cellier.gui.terminal._app import ViewerApp
+
+    handle = TerminalViewerHandle(viewer)
+
+    def build() -> Any:
+        rendered = render_layout(layout, viewer, TextualHost())
+        # The app drops the widgets; the controls and the canvases are ours.
+        view = _RenderView(None, rendered.closeables)
+        handle._showing.on_closed(view.close)
+        return rendered.root
+
+    app = ViewerApp(link, build, close=handle.close, fit=viewer.fit_camera)
+    handle._showing.on_closed(app.close_app)
+    # Waits for the first frame, which comes when the canvas has its size.
+    startup = _init_view(
+        viewer, fit=fit, on_ready=on_ready, stall_timeout=stall_timeout
+    )
+    handle._showing.on_closed(startup.cancel)
+    return handle, app
+
+
+@contextmanager
+def _output_to_file() -> Iterator[None]:
+    """Send what this process prints to a file, and say where it is at the end.
+
+    All of it, so the file descriptors and not ``sys.stderr``: graphics drivers
+    print too.
+    """
+    import os
+    import tempfile
+
+    def flush() -> None:
+        for stream in (sys.stdout, sys.stderr):
+            with suppress(Exception):
+                stream.flush()
+
+    flush()
+    file, path = tempfile.mkstemp(prefix="cellier-terminal-", suffix=".log")
+    before = {number: os.dup(number) for number in (1, 2)}
+    try:
+        for number in before:
+            os.dup2(file, number)
+        yield
+    finally:
+        flush()
+        for number, copy in before.items():
+            os.dup2(copy, number)
+            os.close(copy)
+        is_empty = os.fstat(file).st_size == 0
+        os.close(file)
+        if is_empty:
+            os.unlink(path)
+        else:
+            print(f"Printed while the viewer was open: {path}", file=sys.stderr)
+
+
+class _TerminalSignals:
+    """What signals do while `run_terminal` waits.
+
+    Those that end the program close the viewer first, so that the terminal is
+    given back, and then get their usual effect (`pass_on`).
+    """
+
+    def __init__(self, loop: Any) -> None:
+        self._loop = loop
+        self._before: dict[int, Any] = {}
+        self._ended_by: int | None = None
+
+    def start(self, handle: TerminalViewerHandle, app: ViewerApp) -> None:
+        """Act on signals from now on."""
+        import signal
+        import threading
+
+        def end(number: int) -> None:
+            self._ended_by = number
+            handle.close()
+
+        if threading.current_thread() is not threading.main_thread():
+            return
+        actions = {
+            signal.SIGINT: app.action_interrupt,
+            signal.SIGTERM: lambda: end(signal.SIGTERM),
+            signal.SIGHUP: lambda: end(signal.SIGHUP),
+            signal.SIGWINCH: app.check_size,
+            signal.SIGCONT: app.resume,
+        }
+        for number, action in actions.items():
+            self._before[number] = signal.getsignal(number)
+            self._loop.add_signal_handler(number, action)
+
+    def __enter__(self) -> _TerminalSignals:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        import signal
+
+        for number, before in self._before.items():
+            self._loop.remove_signal_handler(number)
+            signal.signal(number, signal.SIG_DFL if before is None else before)
+        self._before = {}
+
+    def pass_on(self) -> None:
+        """Send the signal that closed the viewer again, if one did."""
+        import signal
+
+        if self._ended_by is not None:
+            signal.raise_signal(self._ended_by)
 
 
 # ---------------------------------------------------------------------------

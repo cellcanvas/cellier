@@ -41,6 +41,7 @@ from cellier.visuals import (
     InMemoryLabelsAppearance,
     RenderPlane,
 )
+from tests._terminal_case import TERMINAL, act_on_plane, gizmo_states
 
 _SERIALS = itertools.count(1)
 _QTBOT: list = []
@@ -103,6 +104,10 @@ def _make(toolkit, controller, visual, *, visual_ids=None, canvas_id=None, **ext
 
         widget = QtRenderPlanesControls(ids, **data)
         _QTBOT[-1].addWidget(widget.widget)
+    elif toolkit == "terminal":
+        from cellier.gui.terminal.visuals import TerminalRenderPlanesControls
+
+        widget = TerminalRenderPlanesControls(ids, **data)
     else:
         from cellier.gui.anywidget.visuals import AnywidgetRenderPlanesControls
 
@@ -129,6 +134,9 @@ def _act(widget, action, index=None, value=None) -> None:
             "value": value,
             "serial": next(_SERIALS),
         }
+        return
+    if hasattr(widget, "_list"):
+        act_on_plane(widget, action, index, value)
         return
     if action == "add":
         widget._add.click()
@@ -180,10 +188,14 @@ def _outline_shown(widget, index) -> tuple[bool, str]:
         row = widget.rows[index]
         return bool(row["outline"]["enabled"]), row["outline_hex"]
     row = widget._row(index)
+    if hasattr(widget, "_list"):
+        return row.outline.value, row.outline_color.value
     return row.outline.enabled.isChecked(), row.outline.hex
 
 
 def _n_rows(widget) -> int:
+    if hasattr(widget, "_list"):
+        return len(widget._list.planes)
     return len(widget.rows) if hasattr(widget, "comm") else len(widget._rows)
 
 
@@ -192,12 +204,16 @@ def _blocked(widget) -> str:
 
 
 def _can_add(widget) -> bool:
+    if hasattr(widget, "_list"):
+        return not widget.add_row.disabled
     return widget.can_add if hasattr(widget, "comm") else widget._add.isEnabled()
 
 
 def _gizmo_states(widget) -> list[tuple[bool, str]]:
     if hasattr(widget, "comm"):
         return [(row["gizmo"], row["gizmo_blocked"]) for row in widget.rows]
+    if hasattr(widget, "_list"):
+        return gizmo_states(widget)
     return [
         (row.gizmo.isChecked(), "" if row.gizmo.isEnabled() else row.gizmo.toolTip())
         for row in widget._rows
@@ -345,7 +361,7 @@ def test_the_control_data_is_read_through_the_controller(controller):
 # -- the control ----------------------------------------------------------------
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_it_adds_moves_toggles_and_removes_planes(controller, toolkit):
     _scene, visual = _add_image(controller)
     widget = _make(toolkit, controller, visual)
@@ -387,7 +403,7 @@ def test_it_adds_moves_toggles_and_removes_planes(controller, toolkit):
     widget.close()
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_position_and_normal_edits_keep_the_frames_spin(controller, toolkit):
     scene, visual = _add_image(controller)
     # A frame no constructor default gives: spun about the normal.
@@ -409,7 +425,7 @@ def test_position_and_normal_edits_keep_the_frames_spin(controller, toolkit):
     assert widget.error == ""
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_the_editor_describes_and_sets_the_depth(controller, toolkit):
     scene, visual = _add_image(controller)
     # z runs from -0.5 to 9.5; the plane is through the middle, at z == 4.5.
@@ -437,7 +453,7 @@ def test_the_editor_describes_and_sets_the_depth(controller, toolkit):
     assert editor.describe()[0]["outside"] is False
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_a_plane_outside_the_box_has_a_depth_past_the_span(controller, toolkit):
     scene, visual = _add_image(controller)
     visual.render_planes = (_plane(controller, scene),)
@@ -471,7 +487,7 @@ def test_the_depth_of_a_tilted_plane_is_along_its_normal(controller):
     assert described["outside"] is False
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_a_flip_changes_the_model_and_nothing_drawn(controller, toolkit):
     scene, visual = _add_image(controller)
     plane = _plane(controller, scene, extent_1=(-3.0, 8.0))
@@ -483,7 +499,7 @@ def test_a_flip_changes_the_model_and_nothing_drawn(controller, toolkit):
     assert widget.editor.rows[0]["position"] == -CENTRE[0]
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_the_extents_and_their_unbounded_boxes(controller, toolkit):
     scene, visual = _add_image(controller)
     plane = _plane(controller, scene)  # x = 4.5; axis 0 is y, axis 1 is x
@@ -509,6 +525,8 @@ def test_the_extents_and_their_unbounded_boxes(controller, toolkit):
     assert widget.editor.rows[0]["extent_0"] == [-10.0, 4.0]
     if toolkit == "qt":
         assert widget._row(0).sides[(0, 0)].value() == -10.0
+    elif toolkit == "terminal":
+        assert widget._row(0).sides[0, 0].value == -10.0
 
     # Ticking the box clears the side.
     _act(widget, "bounded", 0, [0, 0, False])
@@ -521,7 +539,7 @@ def test_the_extents_and_their_unbounded_boxes(controller, toolkit):
         assert row.sides[(0, 1)].isEnabled()
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_add_is_disabled_at_four_planes(controller, toolkit):
     _scene, visual = _add_image(controller)
     widget = _make(toolkit, controller, visual)
@@ -539,7 +557,7 @@ def test_add_is_disabled_at_four_planes(controller, toolkit):
     assert _can_add(widget)
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_a_change_from_elsewhere_is_shown_and_sends_nothing(controller, toolkit):
     scene, visual = _add_image(controller)
     widget = _make(toolkit, controller, visual)
@@ -558,7 +576,7 @@ def test_a_change_from_elsewhere_is_shown_and_sends_nothing(controller, toolkit)
     assert sent == []
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_a_refused_edit_shows_the_last_rows_and_the_error(controller, toolkit):
     _scene, visual = _add_image(controller)
     widget = _make(toolkit, controller, visual)
@@ -571,6 +589,8 @@ def test_a_refused_edit_shows_the_last_rows_and_the_error(controller, toolkit):
     assert len(visual.render_planes) == 1
     if toolkit == "qt":
         assert widget._row(0).components[0].value() == 1.0
+    elif toolkit == "terminal":
+        assert widget._row(0).normal.value[0] == 1.0
     _act(widget, "position", 0, 3.0)  # the next good edit clears it
     assert widget.error == ""
 
@@ -794,7 +814,7 @@ def test_the_explicit_api_is_exported_from_cellier_gui():
 # -- disabled, with the reason --------------------------------------------------
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_the_control_is_disabled_outside_plane_mode(controller, toolkit):
     scene, visual = _add_image(controller, render_mode="mip")
     visual.render_planes = (_plane(controller, scene),)
@@ -805,6 +825,9 @@ def test_the_control_is_disabled_outside_plane_mode(controller, toolkit):
     if toolkit == "qt":
         assert not widget._body.isEnabled()
         assert widget._reason.text() == _blocked(widget)
+    elif toolkit == "terminal":
+        assert widget._list._column.disabled
+        assert widget._list.reason.text == _blocked(widget)
     else:
         # A stale front end's edit is refused with the reason.
         _act(widget, "position", 0, 1.0)
@@ -818,12 +841,15 @@ def test_the_control_is_disabled_outside_plane_mode(controller, toolkit):
     if toolkit == "qt":
         assert widget._body.isEnabled()
         assert widget._reason.isHidden()
+    elif toolkit == "terminal":
+        assert not widget._list._column.disabled
+        assert not widget._list.reason.display
     _act(widget, "position", 0, 1.0)
     assert visual.render_planes[0].origin[0] == 1.0
     assert widget.error == ""
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_the_control_is_disabled_in_a_2d_view(controller, toolkit):
     scene, visual = _add_image(controller)
     widget = _make(toolkit, controller, visual)
@@ -836,7 +862,7 @@ def test_the_control_is_disabled_in_a_2d_view(controller, toolkit):
     assert _can_add(widget)
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 async def test_a_caller_can_give_its_own_reason(controller, toolkit):
     """What ``OrthoViewer``'s slice planes mode uses for read-only rows."""
     scene, visual = _add_image(controller, canvas=True)
@@ -884,7 +910,7 @@ async def test_the_gizmo_data_is_for_the_visual_and_canvas_named(controller):
         get_render_plane_gizmo_data(controller, visual.id, uuid4())
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_a_control_given_no_gizmo_target_draws_no_toggle(controller, toolkit):
     _scene, visual = _add_image(controller)
     widget = _make(toolkit, controller, visual)
@@ -892,13 +918,15 @@ def test_a_control_given_no_gizmo_target_draws_no_toggle(controller, toolkit):
     assert not widget.editor.has_gizmo
     if toolkit == "qt":
         assert widget._row(0).gizmo.isHidden()
+    elif toolkit == "terminal":
+        assert "Gizmo" not in widget._row(0).buttons.buttons
     else:
         assert "gizmo" not in widget.rows[0]
         _act(widget, "gizmo", 0, True)  # ignored
     assert controller._plane_gizmos == {}
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 async def test_the_toggle_puts_the_gizmo_on_one_plane_at_a_time(controller, toolkit):
     _scene, visual, canvas_id = _gizmo_scene(controller)
     widget = _make(toolkit, controller, visual, canvas_id=canvas_id)
@@ -918,7 +946,7 @@ async def test_the_toggle_puts_the_gizmo_on_one_plane_at_a_time(controller, tool
     assert widget.error == ""
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 async def test_the_radio_runs_across_clipping_and_render_plane_controls(
     controller, toolkit
 ):
@@ -945,6 +973,10 @@ async def test_the_radio_runs_across_clipping_and_render_plane_controls(
 
         clipping = QtClippingPlanesControls(visual.id, **data)
         _QTBOT[-1].addWidget(clipping.widget)
+    elif toolkit == "terminal":
+        from cellier.gui.terminal.visuals import TerminalClippingPlanesControls
+
+        clipping = TerminalClippingPlanesControls(visual.id, **data)
     else:
         from cellier.gui.anywidget.visuals import AnywidgetClippingPlanesControls
 
@@ -956,6 +988,8 @@ async def test_the_radio_runs_across_clipping_and_render_plane_controls(
     def press(widget, on):
         if toolkit == "qt":
             widget._row(0).gizmo.click()
+        elif toolkit == "terminal":
+            act_on_plane(widget, "gizmo", 0, on)
         else:
             widget.edit = {
                 "action": "gizmo",
@@ -978,7 +1012,7 @@ async def test_the_radio_runs_across_clipping_and_render_plane_controls(
     assert _gizmo_states(render)[0] == (True, "")
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 async def test_the_toggle_follows_a_gizmo_opened_and_closed_elsewhere(
     controller, toolkit
 ):
@@ -995,7 +1029,7 @@ async def test_the_toggle_follows_a_gizmo_opened_and_closed_elsewhere(
     assert _gizmo_states(late) == [(False, "")]
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 async def test_the_extent_fields_follow_a_gizmo_scale_drag(controller, toolkit):
     """What a scale handle writes during a drag reaches the fields."""
     _scene, visual, canvas_id = _gizmo_scene(controller)
@@ -1139,7 +1173,7 @@ def test_one_channels_combo_moves_every_channel_and_adds_one_plane(controller):
     assert len(visual.render_planes) == 1  # leaving the mode keeps the planes
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 def test_the_planes_control_shows_the_plane_a_combo_added(controller, toolkit):
     _scene, visual = _add_image(controller, render_mode="mip")
     widget = _make(toolkit, controller, visual)
@@ -1177,7 +1211,7 @@ def test_every_edit_of_a_plane_keeps_its_outline():
         assert edited.id == plane.id, name
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 async def test_a_row_draws_and_colours_its_plane_s_outline(controller, toolkit):
     """A box and a colour per row."""
     from cellier.visuals import PlaneOutline
@@ -1214,7 +1248,7 @@ async def test_a_row_draws_and_colours_its_plane_s_outline(controller, toolkit):
     widget.close()
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 async def test_an_outline_set_from_code_is_shown_and_sends_nothing(controller, toolkit):
     from cellier.visuals import PlaneOutline
 

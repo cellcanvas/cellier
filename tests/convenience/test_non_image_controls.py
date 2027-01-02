@@ -503,7 +503,7 @@ def test_the_shared_widget_table_agrees_with_the_field_classes():
     )
 
     for kind, (_stem, title) in APPEARANCE_FIELD_WIDGETS.items():
-        for toolkit in ("qt", "anywidget"):
+        for toolkit in ("qt", "anywidget", "terminal"):
             widget_class = field_widget_class(kind, toolkit)
             assert widget_class._label == title, (
                 f"{widget_class.__name__}._label != "
@@ -559,17 +559,31 @@ def test_composite_default_titles_match_the_shared_vocabulary():
         QtRenderPlanesControls,
         QtTrailControls,
     )
+    from cellier.gui.terminal._dataset_info import TerminalDatasetInfo
+    from cellier.gui.terminal.visuals import (
+        TerminalImageControls,
+        TerminalLevelOfDetailControls,
+        TerminalLoadingIndicator,
+    )
 
     composites = {
-        "image": (QtImageControls, AnywidgetImageControls),
+        "image": (QtImageControls, AnywidgetImageControls, TerminalImageControls),
         "multiscale_gaussian_splat": (
             QtGaussianSplatControls,
             AnywidgetGaussianSplatControls,
         ),
-        "level_of_detail": (QtLevelOfDetailControls, AnywidgetLevelOfDetailControls),
+        "level_of_detail": (
+            QtLevelOfDetailControls,
+            AnywidgetLevelOfDetailControls,
+            TerminalLevelOfDetailControls,
+        ),
         "aabb": (QtAABBWidget, AnywidgetAABBWidget),
         "trail": (QtTrailControls, AnywidgetTrailControls),
-        "loading": (QtLoadingIndicator, AnywidgetLoadingIndicator),
+        "loading": (
+            QtLoadingIndicator,
+            AnywidgetLoadingIndicator,
+            TerminalLoadingIndicator,
+        ),
         "loading_config": (QtLoadingConfigControls, AnywidgetLoadingConfigControls),
         "mesh_section": (QtMeshSectionControls, AnywidgetMeshSectionControls),
         "clipping_planes": (
@@ -585,7 +599,7 @@ def test_composite_default_titles_match_the_shared_vocabulary():
             AnywidgetVisualOcclusionControls,
         ),
         "visual_picking": (QtVisualPickingControls, AnywidgetVisualPickingControls),
-        "dataset_info": (QtDatasetInfo, AnywidgetDatasetInfo),
+        "dataset_info": (QtDatasetInfo, AnywidgetDatasetInfo, TerminalDatasetInfo),
     }
     assert set(composites) == set(_CONTROL_TITLES)
 

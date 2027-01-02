@@ -15,6 +15,8 @@ if TYPE_CHECKING:
     from cellier.gui._constants import GuiName
     from cellier.gui.anywidget._dims_panel import AnywidgetDimsPanel
     from cellier.gui.qt import QtCanvasWidget
+    from cellier.gui.terminal._canvas_widget import CanvasWidget
+    from cellier.gui.terminal._dims_panel import TerminalDimsControl
     from cellier.render.canvas_view import CanvasView
     from cellier.scene.scene import Scene
     from cellier.transform import AxisRef
@@ -120,6 +122,67 @@ class AnywidgetCanvasView:
             column.children = [child for child in children if child is not self.canvas]
         if self.canvas_view is not None:
             self.canvas_view.front_end_closed()
+        self.dims.close()
+
+
+@dataclass
+class TerminalCanvasView:
+    """A terminal canvas and its dims control.
+
+    Returned by `build_canvas_widget` for ``gui="terminal"``.  It is no widget
+    itself: a Textual widget belongs to one app, so each time the viewer is
+    shown `compose` makes new ones round the same canvas.
+
+    Attributes
+    ----------
+    canvas_view : CanvasView
+        The render layer's view of the canvas.
+    dims : TerminalDimsControl
+        The slice sliders and the 2D/3D toggle, below the canvas.
+    make_dims : callable
+        Builds the dims control again, given the old one's ``toggle_axes``.
+    connect_dims : callable or None
+        Called with each dims control this view builds after the first, to
+        connect it to the bus.
+    """
+
+    canvas_view: CanvasView
+    dims: TerminalDimsControl
+    make_dims: Callable[[tuple | None], TerminalDimsControl]
+    connect_dims: Callable[[TerminalDimsControl], None] | None = None
+    _cells: CanvasWidget | None = field(default=None, init=False, repr=False)
+    _closed: bool = field(default=False, init=False, repr=False)
+
+    @property
+    def dims_control(self) -> TerminalDimsControl:
+        """The dims control, under the name every leaf uses."""
+        return self.dims
+
+    def compose(self, host: LayoutHost) -> object:
+        """Put the canvas above the dims control.  Called by the layout."""
+        from cellier.gui.terminal._canvas_widget import CanvasWidget
+
+        if self._closed:
+            self.dims = self.make_dims(self.dims.toggle_axes)
+            self._closed = False
+            if self.connect_dims is not None:
+                self.connect_dims(self.dims)
+        self._cells = CanvasWidget(self.canvas_view.widget)
+        return host.stack([self._cells, host.leaf(self.dims)])
+
+    def close(self) -> None:
+        """Take the canvas out, and unsubscribe the dims control from the bus.
+
+        The canvas belongs to the viewer: it stays as it is, and `compose`
+        shows it again.
+        """
+        if self._closed:
+            return
+        self._closed = True
+        if self._cells is not None:
+            self._cells.leave()
+            self._cells = None
+        self.canvas_view.front_end_closed()
         self.dims.close()
 
 
@@ -262,7 +325,7 @@ def build_canvas_widget(
     canvas_size: tuple[int, int] | None = None,
     fit_view_direction_3d: Mapping[AxisRef, float] | None = None,
     fit_up_3d: Mapping[AxisRef, float] | None = None,
-) -> QtCanvasWidget | AnywidgetCanvasView:
+) -> QtCanvasWidget | AnywidgetCanvasView | TerminalCanvasView:
     """Build a canvas widget with wired dims sliders for the viewer.
 
     Reuses the viewer's scene's canvas if it has one -- one restored by
@@ -271,7 +334,8 @@ def build_canvas_widget(
     controller event bus.  For ``gui="qt"`` this returns a
     ``QtCanvasWidget`` (canvas above a dims slider panel); for
     ``gui="anywidget"`` it returns an `AnywidgetCanvasView` holding the
-    canvas and control-panel leaves plus a ``compose(host)`` method.
+    canvas and control-panel leaves plus a ``compose(host)`` method; for
+    ``gui="terminal"`` a ``TerminalCanvasView``, made the same way.
 
     Parameters
     ----------
@@ -284,7 +348,7 @@ def build_canvas_widget(
         Typically obtained from
         `cellier.convenience.axis_values_from_viewer`, with any
         discrete axes replaced by the caller.
-    gui : "qt", "anywidget", or None
+    gui : "qt", "anywidget", "terminal", or None
         GUI toolkit.  Defaults to ``viewer.gui`` when ``None``; raises if it
         conflicts with ``viewer.gui``.
     render_modes : set[str] or None

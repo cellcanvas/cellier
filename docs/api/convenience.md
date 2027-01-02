@@ -1,6 +1,6 @@
 # Convenience
 
-The convenience API builds a viewer with little code. It is designed to provide a single way to declare a viewer configuration and show it on any of the GUI backends (Qt and Anywidget).
+The convenience API builds a viewer with little code. It is designed to provide a single way to declare a viewer configuration and show it on any of the GUI backends (Qt, Anywidget and the terminal).
 
 ## Viewers
 
@@ -17,8 +17,9 @@ There is one function per place a viewer can appear. The first word says whether
 |---|---|---|
 | a Qt window | `run_qt` | `show_qt` |
 | a notebook cell | | `show_notebook` |
+| a terminal | `run_terminal` | `show_terminal`, in a second pane |
 
-`run_qt` runs the event loop, the loop that draws, loads data and reacts to the mouse, so it is for scripts. At an IPython prompt or in a notebook that loop is there already, and `show_qt` and `show_notebook` add the viewer to it.
+`run_qt` runs the event loop, the loop that draws, loads data and reacts to the mouse, so it is for scripts. At an IPython prompt or in a notebook that loop is there already, and `show_qt`, `show_notebook` and `show_terminal` add the viewer to it. `run_terminal` is for scripts too; see [Show a viewer in a terminal](../How_To/terminal_viewer.md).
 
 ```python
 handle = show_qt(viewer, layout)
@@ -32,7 +33,10 @@ A viewer stays on the screen until it is closed, also if the handle is not kept.
 ::: cellier.convenience.run_qt
 ::: cellier.convenience.show_qt
 ::: cellier.convenience.show_notebook
+::: cellier.convenience.run_terminal
+::: cellier.convenience.show_terminal
 ::: cellier.convenience.ViewerHandle
+::: cellier.convenience.TerminalViewerHandle
 
 ### One call for every place
 
@@ -40,7 +44,7 @@ A viewer stays on the screen until it is closed, also if the handle is not kept.
 
 ```python
 viewer, layout = build(gui=guess_gui())
-handle = run(viewer, layout)       # None in a script
+handle = run(viewer, layout)       # None when it waited, as in a script
 ```
 
 ::: cellier.convenience.run

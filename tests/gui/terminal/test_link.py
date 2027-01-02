@@ -26,7 +26,7 @@ from cellier.gui.terminal._link import (
 REPLY = (
     "\x1b]4;6;rgb:1a/2b/3c\x1b\\"
     "\x1b]10;rgb:ffff/8080/0000\x1b\\\x1b]11;rgb:f/0/8\x07"
-    "\x1bP>|ghostty 1.4.0\x1b\\\x1b[6;34;16t\x1b[?62;22c"
+    "\x1bP>|ghostty 1.4.0\x1b\\\x1b[6;34;16t\x1b[?1016;2$y\x1b[?62;22c"
 )
 
 
@@ -38,6 +38,7 @@ def test_parse_answers():
         shared_memory=False,
         colors={"6": "#1a2b3c", "foreground": "#ff8000", "background": "#ff0088"},
         cell=(16, 34),
+        mouse_in_pixels=True,
     )
 
 

@@ -14,6 +14,7 @@ from cellier.data.image._image_memory_store import ImageMemoryStore
 from cellier.gui._axis_values import ContinuousAxisValues
 from cellier.scene.dims import spatial_axes
 from cellier.visuals import InMemoryImageAppearance, InMemoryImageSingleAppearance
+from tests._terminal_case import TERMINAL
 
 if TYPE_CHECKING:
     from cellier.events import DimsUpdateEvent
@@ -39,6 +40,8 @@ def _visible_sliders(gui: str, panel) -> set[int]:
     if gui == "qt":
         layout = panel.widget.layout()
         return {axis for axis, row in panel._rows.items() if layout.isRowVisible(row)}
+    if gui == "terminal":
+        return {axis for axis, row in panel._rows.items() if row.display}
     displayed = {int(a) for a in panel.displayed_axes}
     slider_axes = panel.slider_axes
     return {
@@ -49,11 +52,11 @@ def _visible_sliders(gui: str, panel) -> set[int]:
     }
 
 
-@pytest.fixture(params=["qt", "anywidget"])
+@pytest.fixture(params=["qt", "anywidget", TERMINAL])
 def gui(request, qtbot):
     if request.param == "qt":
         pytest.importorskip("qtpy")
-    else:
+    elif request.param == "anywidget":
         pytest.importorskip("anywidget")
     return request.param
 
@@ -87,7 +90,7 @@ async def test_the_toggle_emits_no_slice_indices(gui):
     emitted: list[DimsUpdateEvent] = []
     panel.changed.connect(emitted.append)
 
-    if gui == "qt":
+    if gui != "anywidget":
         panel._editor.toggle()
     else:
         panel._clicks += 1
@@ -108,7 +111,7 @@ def test_a_refused_toggle_leaves_the_widget_on_its_previous_mode(gui, monkeypatc
     monkeypatch.setattr(viewer.controller, "update_displayed_axes", _refuse)
 
     with pytest.raises(Exception, match="refused"):
-        if gui == "qt":
+        if gui != "anywidget":
             panel._editor.toggle()
         else:
             panel._clicks += 1
@@ -117,6 +120,9 @@ def test_a_refused_toggle_leaves_the_widget_on_its_previous_mode(gui, monkeypatc
     if gui == "qt":
         assert panel._editor.displayed_axes == (2, 3)
         assert panel._toggle_button.text() == "Switch to 3D"
+    elif gui == "terminal":
+        assert panel._editor.displayed_axes == (2, 3)
+        assert panel._toggle.label == "Switch to 3D"
     else:
         assert list(panel.displayed_axes) == [2, 3]
         assert panel.label == "Switch to 3D"
@@ -143,6 +149,8 @@ async def test_a_slider_tick_is_an_interactive_tick(gui):
 
     if gui == "qt":
         panel._sliders[1].setValue(2.0)
+    elif gui == "terminal":
+        panel._sliders[1]._set(2.0)
     else:
         panel.slice_indices = {**panel.slice_indices, "1": 2.0}
 

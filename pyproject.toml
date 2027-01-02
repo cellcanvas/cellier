@@ -115,11 +115,11 @@ dev-all = [
 homepage = "https://github.com/cellcanvas/cellier"
 repository = "https://github.com/cellcanvas/cellier"
 
-# Entry points
 # https://peps.python.org/pep-0621/#entry-points
-# same as console_scripts entry point
-# [project.scripts]
-# cellier-cli = "cellier:main_cli"
+[project.scripts]
+# Lends a terminal pane to a viewer at an IPython prompt.  Outside the package,
+# because importing that takes about a second.
+cellier-pane = "cellier_pane:main"
 
 # [project.entry-points."some.group"]
 # tomatoes = "cellier:main_tomatoes"
@@ -240,3 +240,5 @@ ser = "ser"
 # nd = number of dimensions abbreviation (used as local variable)
 nd = "nd"
 dims = "dims"
+# IS_ITERM = a constant of Textual (iTerm is a terminal)
+iterm = "iterm"

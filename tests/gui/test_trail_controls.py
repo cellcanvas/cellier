@@ -28,6 +28,7 @@ from cellier.gui._protocol import WidgetView
 from cellier.scene.dims import spatial_axes
 from cellier.transform import Axis, DataCoordinateSystem
 from cellier.visuals import GraphAppearance, PointsMarkerAppearance, TrailConfig
+from tests._terminal_case import TERMINAL, edit_row
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -179,7 +180,7 @@ def test_the_update_event_reaches_the_controller():
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(params=["qt", "anywidget"])
+@pytest.fixture(params=["qt", "anywidget", TERMINAL])
 def trail_widget(request):
     """``(toolkit, widget class)``."""
     if request.param == "qt":
@@ -188,6 +189,10 @@ def trail_widget(request):
         from cellier.gui.qt.visuals import QtTrailControls
 
         return "qt", QtTrailControls
+    if request.param == "terminal":
+        from cellier.gui.terminal.visuals import TerminalTrailControls
+
+        return "terminal", TerminalTrailControls
     pytest.importorskip("anywidget")
     from cellier.gui.anywidget.visuals import AnywidgetTrailControls
 
@@ -207,6 +212,13 @@ def _seeded(widget_cls, visual_ids=None):
 
 def _edit(toolkit: str, widget, axis: int, field: str, value) -> None:
     """Change one control the way a user would."""
+    if toolkit == "terminal":
+        row = widget.rows[axis][field]
+        if row.disabled:  # a user cannot, so as another control of the editor
+            widget._editor.edit(axis, **{field: value})
+        else:
+            edit_row(row, value)
+        return
     if toolkit == "qt":
         control = widget._controls[axis][field]
         if field in ("enabled", "fade"):
@@ -221,6 +233,8 @@ def _edit(toolkit: str, widget, axis: int, field: str, value) -> None:
 
 def _shown(toolkit: str, widget, axis: int, field: str):
     """What the control for *field* on *axis* currently displays."""
+    if toolkit == "terminal":
+        return widget.rows[axis][field].value
     if toolkit == "qt":
         control = widget._controls[axis][field]
         if field in ("enabled", "fade"):
@@ -445,7 +459,7 @@ def test_the_spec_holds_copies_of_the_windows():
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(params=["qt", "jupyter"])
+@pytest.fixture(params=["qt", "jupyter", TERMINAL])
 def toolkit(request):
     """``(gui, host class)`` for one toolkit."""
     if request.param == "qt":
@@ -454,6 +468,10 @@ def toolkit(request):
         from cellier.convenience._hosts import QtLayoutHost
 
         return "qt", QtLayoutHost
+    if request.param == "terminal":
+        from cellier.convenience._terminal_host import TextualHost
+
+        return "terminal", TextualHost
     pytest.importorskip("anywidget")
     from cellier.convenience._hosts import JupyterHost
 
@@ -472,7 +490,7 @@ def test_a_dock_trail_control_drives_the_graph_and_follows_it(toolkit):
     render_dock(AppearanceControls(), viewer, host_cls(), closeables)
     (dock,) = closeables
     (widget,) = [w for w in dock.widgets if type(w).__name__.endswith("TrailControls")]
-    toolkit_name = "qt" if gui == "qt" else "anywidget"
+    toolkit_name = gui
 
     _edit(toolkit_name, widget, 0, "before", 4.0)
     assert graph.trail[0].before == 4.0

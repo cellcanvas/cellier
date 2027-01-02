@@ -1,4 +1,4 @@
-"""The Gaussian splat control, on both toolkits.
+"""The Gaussian splat control, on every toolkit.
 
 The rows, what they show and what an edit does are decided once, in
 ``cellier.gui._gaussian_splat_controls``; each toolkit draws them.
@@ -53,6 +53,7 @@ from cellier.visuals import (
     MultiscaleGaussianSplatAppearance,
     MultiscaleGaussianSplatVisual,
 )
+from tests._terminal_case import TERMINAL, edit_row
 from tests.data._gaussian_splat import COLOR, colored, declaration, table
 
 WORLD = [("round", "time"), ("z", "space"), ("y", "space"), ("x", "space")]
@@ -72,11 +73,11 @@ def _channels() -> dict[int, GaussianSplatChannelAppearance]:
     }
 
 
-@pytest.fixture(params=["qt", "anywidget"])
+@pytest.fixture(params=["qt", "anywidget", TERMINAL])
 def gui(request):
     if request.param == "qt":
         request.getfixturevalue("qtbot")
-    else:
+    elif request.param == "anywidget":
         pytest.importorskip("anywidget")
     return request.param
 
@@ -124,6 +125,8 @@ def _shown(gui, control) -> dict:
     """What the widget itself shows, by row."""
     if gui == "anywidget":
         return dict(control.state["values"])
+    if gui == "terminal":
+        return _shown_in_terminal(control)
     out = {}
     for row in control.editor.rows:
         widget = control.input(row.id)
@@ -142,6 +145,18 @@ def _shown(gui, control) -> dict:
     return out
 
 
+def _shown_in_terminal(control) -> dict:
+    out = {}
+    for row in control.editor.rows:
+        if row.kind == "button":
+            continue
+        value = control.input(row.id).value
+        if row.kind in ("range", "numbers"):
+            value = [value] if len(row.labels) == 1 else list(value)
+        out[row.id] = value
+    return out
+
+
 def _hidden(gui, control) -> set[str]:
     if gui == "anywidget":
         return set(control.state["hidden"])
@@ -151,6 +166,24 @@ def _hidden(gui, control) -> set[str]:
 _serial = iter(range(1, 10_000))
 
 
+def _edit_in_terminal(kind: str, row, value) -> None:
+    from cellier.gui.terminal._row import NumberRow
+
+    if kind == "button":
+        row.action_press()
+    elif kind == "color":
+        row.choose(value)
+    elif kind == "range":
+        row.show(value)
+        row.send(row._on_change, value)
+    elif kind == "numbers" and not isinstance(row, NumberRow):
+        for at in range(len(value)):
+            row.active = at
+            row._set(value[at])
+    else:
+        edit_row(row, value[0] if kind == "numbers" else value)
+
+
 def _edit(gui, control, row: str, value=None) -> None:
     """An edit made in the widget."""
     if gui == "anywidget":
@@ -158,6 +191,9 @@ def _edit(gui, control, row: str, value=None) -> None:
         return
     kind = next(r.kind for r in control.editor.rows if r.id == row)
     widget = control.input(row)
+    if gui == "terminal":
+        _edit_in_terminal(kind, widget, value)
+        return
     if kind == "bool":
         widget.setChecked(value)
     elif kind == "choice":
@@ -331,7 +367,7 @@ def test_a_2d_store_has_no_depth_row():
 
 
 # ---------------------------------------------------------------------------
-# In a viewer, on both toolkits
+# In a viewer, on every toolkit
 # ---------------------------------------------------------------------------
 
 
@@ -657,6 +693,8 @@ def test_the_level_of_detail_control_edits_the_visual(gui, made):
     if gui == "qt":
         control._slider.setValue(2.0)
         control._on_slider_released()
+    elif gui == "terminal":
+        edit_row(control.bias_row, 2.0)
     else:
         control.settled_lod_bias = 2.0
     assert visual.appearance.settled_lod_bias == 2.0

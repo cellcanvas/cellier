@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from cellier.gui.terminal import _shared_memory
 from cellier.gui.terminal._kitty import question, shared_memory_parts
+from cellier.gui.terminal._tmux import TmuxPane
 from cellier.gui.terminal._transport import SharedMemoryTransport, TextTransport
 
 if TYPE_CHECKING:
@@ -43,17 +44,20 @@ WRITE_TIMEOUT_S = 10.0
 
 _QUESTIONS = 1_000_000  # the numbers of questions start here
 _TRY_MEMORY = 999_999  # the number of the shared memory test
+_MOST_IN_TMUX = 15  # canvases
 _NAME = re.compile(r"\x1bP>\|([^\x1b]*)")
 _CELL = re.compile(r"\x1b\[6;(\d+);(\d+)t")
 _COLOR = re.compile(
     r"\x1b\](?:4;(\d+)|(10|11));rgb:([0-9a-f]+)/([0-9a-f]+)/([0-9a-f]+)", re.I
 )
+# 1 and 2 are on and off; 0 is a mode that the terminal does not know.
+_MOUSE_IN_PIXELS = re.compile(r"\x1b\[\?1016;[12]\$y")
 _LAST_ANSWER = re.compile(r"\x1b\[\?[\d;]*c")
 # The sixteen colors, the text and the background, the name, the size of a
-# cell, and one that every terminal answers.
+# cell, the mouse in pixels, and one that every terminal answers.
 _QUESTION_TEXT = (
     "".join(f"\x1b]4;{number};?\x1b\\" for number in range(16))
-    + "\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b[>0q\x1b[16t\x1b[c"
+    + "\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b[>0q\x1b[16t\x1b[?1016$p\x1b[c"
 )
 
 
@@ -74,6 +78,9 @@ class Answers(NamedTuple):
         ``"15"``.  Colors that it did not tell are missing.
     cell : tuple[int, int] or None
         Width and height of a cell in pixels, if it told.
+    mouse_in_pixels : bool
+        Whether it can tell the position of the mouse in pixels, and not only
+        in whole cells.
     """
 
     name: str
@@ -81,6 +88,7 @@ class Answers(NamedTuple):
     shared_memory: bool
     colors: Mapping[str, str]
     cell: tuple[int, int] | None
+    mouse_in_pixels: bool = False
 
 
 class LinkSettings(NamedTuple):
@@ -94,21 +102,34 @@ class LinkSettings(NamedTuple):
         Pixels per logical point at rest.
     in_flight : int
         Pictures that may be on their way, unanswered, at a time.
-    layer : {"under", "above"}
-        Whether pictures lie under the text or above it.
+    layer : {"under", "above", "cells"}
+        Whether pictures lie under the text or above it, or are shown by
+        placeholder cells, as inside tmux.
     """
 
     transport: Transport
     pixel_ratio: float
     in_flight: int
-    layer: Literal["under", "above"]
+    layer: Literal["under", "above", "cells"]
 
 
 class PictureNumbers(NamedTuple):
-    """The numbers that one canvas uses on a terminal."""
+    """The numbers that one canvas uses on a terminal.
+
+    Parameters
+    ----------
+    pictures : tuple of int
+        For its pictures, in turn.
+    question : int
+        For asking whether the terminal is there.
+    answers : tuple of int
+        For the question that follows a picture inside tmux, where the picture
+        itself gets no answer.  Empty elsewhere.
+    """
 
     pictures: tuple[int, ...]
     question: int
+    answers: tuple[int, ...] = ()
 
 
 def choose_settings(
@@ -117,6 +138,7 @@ def choose_settings(
     transport: TransportName | None = None,
     pixel_ratio: float | None = None,
     in_flight: int | None = None,
+    in_tmux: bool = False,
 ) -> LinkSettings:
     """Pick the settings that were measured to work best, or the given ones.
 
@@ -133,6 +155,8 @@ def choose_settings(
         Pictures on their way at a time, 1 to 3.  ``None`` is 1 with shared
         memory, where a second one would only be older, and 3 as text, where
         others can be drawn and encoded while one travels.
+    in_tmux : bool
+        Whether tmux is between here and the terminal.
 
     Returns
     -------
@@ -144,7 +168,7 @@ def choose_settings(
     ValueError
         If an argument is out of range.
     """
-    above = answers.name.startswith("xterm.js")
+    above = answers.name.startswith("xterm.js") and not in_tmux
     if transport is None:
         # VS Code's terminal is a page in a browser: it reads no shared memory.
         transport = "shared_memory" if answers.shared_memory else "text"
@@ -168,7 +192,7 @@ def choose_settings(
         ),
         pixel_ratio=float(pixel_ratio),
         in_flight=in_flight,
-        layer="above" if above else "under",
+        layer="cells" if in_tmux else "above" if above else "under",
     )
 
 
@@ -188,6 +212,7 @@ def parse_answers(reply: str, *, pictures: bool, shared_memory: bool) -> Answers
         shared_memory=shared_memory,
         colors=colors,
         cell=(int(cell[2]), int(cell[1])) if cell else None,
+        mouse_in_pixels=_MOUSE_IN_PIXELS.search(reply) is not None,
     )
 
 
@@ -200,6 +225,9 @@ class TerminalLink:
     ----------
     device : str
         Path of the terminal device, such as ``os.ttyname(0)``.
+    tmux : TmuxPane or None
+        The tmux pane that it is.  ``None`` looks for one in the tmux that this
+        process runs in.
     **options
         Passed to `choose_settings`.
 
@@ -213,6 +241,7 @@ class TerminalLink:
         self,
         device: str,
         *,
+        tmux: TmuxPane | None = None,
         transport: TransportName | None = None,
         pixel_ratio: float | None = None,
         in_flight: int | None = None,
@@ -226,14 +255,21 @@ class TerminalLink:
         #: The terminal is gone; nothing is written to it any more.
         self.lost = False
         self._owners: dict[PictureNumbers, Callable[[int, str], None]] = {}
+        #: The tmux pane that this terminal is, if it is one.
+        self.tmux = TmuxPane.around(device) if tmux is None else tmux
         try:
+            if self.tmux is not None:
+                self.tmux.open()
+                self.tmux.route([self._first_question])
             self.answers = self._ask()
+            self._check_tmux()
             self._check_pictures()
             self.settings = choose_settings(
                 self.answers,
                 transport=transport,
                 pixel_ratio=pixel_ratio,
                 in_flight=in_flight,
+                in_tmux=self.tmux is not None,
             )
         except BaseException:
             self.close()
@@ -241,6 +277,9 @@ class TerminalLink:
 
     def close(self) -> None:
         """Close the device; the terminal itself stays as it is."""
+        if self.tmux is not None:
+            self.tmux.close()
+            self.tmux = None
         if self._fd >= 0:
             os.close(self._fd)
             self._fd = -1
@@ -268,7 +307,7 @@ class TerminalLink:
 
     def graphics(self, commands: list[str]) -> str:
         """Turn picture commands into what has to be written here."""
-        return "".join(commands)
+        return "".join(commands) if self.tmux is None else self.tmux.wrap(commands)
 
     # -- size --------------------------------------------------------------------
 
@@ -292,33 +331,85 @@ class TerminalLink:
         on_answer : Callable[[int, str], None]
             Called with the number and the message of each answer to them.
         """
-        taken = {numbers.pictures[0] for numbers in self._owners}
-        first = 1
-        while first in taken:
-            first += NUMBERS_PER_CANVAS
-        numbers = PictureNumbers(
-            tuple(range(first, first + NUMBERS_PER_CANVAS)), _QUESTIONS + first
-        )
+        canvas = 0
+        while (numbers := self._numbers_of(canvas)) in self._owners:
+            canvas += 1
+        if self.tmux is not None:
+            self.tmux.route([*numbers.answers, numbers.question])
         self._owners[numbers] = on_answer
         return numbers
+
+    def _numbers_of(self, canvas: int) -> PictureNumbers:
+        at = range(NUMBERS_PER_CANVAS)
+        if self.tmux is None:
+            first = 1 + canvas * NUMBERS_PER_CANVAS
+            return PictureNumbers(tuple(first + i for i in at), _QUESTIONS + first)
+        if canvas >= _MOST_IN_TMUX:
+            raise RuntimeError(f"Inside tmux a viewer has at most {canvas} canvases.")
+        *answers, there = (self.tmux.answer_number(canvas, i) for i in at)
+        pictures = tuple(self.tmux.number(canvas, i) for i in at)
+        return PictureNumbers(pictures, there, tuple(answers))
 
     def release_numbers(self, numbers: PictureNumbers) -> None:
         """Take a canvas's numbers back; answers to them are dropped."""
         self._owners.pop(numbers, None)
+        if self.tmux is not None:
+            self.tmux.unroute([*numbers.answers, numbers.question])
 
     def on_answer(self, number: int, message: str) -> None:
         """Hand the terminal's answer to the canvas that waits for it."""
         for numbers, callback in self._owners.items():
-            if number == numbers.question or number in numbers.pictures:
+            mine = (numbers.question, *numbers.pictures, *numbers.answers)
+            if number in mine:
                 callback(number, message)
                 return
 
     # -- asking ------------------------------------------------------------------
 
+    @property
+    def _first_question(self) -> int:
+        """The number of the question whose answer says that pictures work."""
+        if self.tmux is None:
+            return _QUESTIONS
+        return self.tmux.answer_number(_MOST_IN_TMUX, 3)
+
+    def _check_tmux(self) -> None:
+        """Refuse where pictures cannot get through tmux, and say why."""
+        if self.tmux is None:
+            if self.answers.name.startswith("tmux"):
+                # Only the server that it runs in can send the answers back.
+                raise RuntimeError(
+                    "This terminal is tmux, but tmux cannot be reached from here; "
+                    "most likely it runs on the machine that you came from. Start "
+                    "the viewer outside that tmux, or run tmux on this machine."
+                )
+            return
+        clients = self.tmux.clients()
+        if any(client.kind.startswith("xterm.js") for client in clients):
+            raise RuntimeError(
+                "The viewer cannot draw inside tmux in VS Code's terminal, which has "
+                "no placeholder cells for pictures. Start it outside tmux."
+            )
+        # The color of a cell names its picture, so it must arrive unchanged.
+        if not all("RGB" in client.features for client in clients):
+            raise RuntimeError(
+                "tmux does not send true color to this terminal. Run this, then "
+                "detach and attach again: tmux set -as terminal-features ',*:RGB'"
+            )
+
     def _check_pictures(self) -> None:
         if self.answers.pictures:
             return
         name = self.answers.name
+        if self.tmux is not None:
+            around = " and ".join(
+                client.kind or client.name for client in self.tmux.clients()
+            )
+            raise RuntimeError(
+                f"No pictures get through {name} to the terminal around it "
+                f"({around or 'none is attached'}). It takes tmux 3.4 or newer, in "
+                "Ghostty."
+            )
         if name.startswith("xterm.js"):
             raise RuntimeError(
                 "This terminal shows no pictures. In VS Code turn on the setting "
@@ -335,14 +426,19 @@ class TerminalLink:
         # No answer to this one: a terminal that could read the block has
         # removed it.
         memory = shared_memory_parts(block, 1, 1).commands(f"a=q,i={_TRY_MEMORY},q=2")
-        can_show = f"\x1b_Gi={_QUESTIONS};OK\x1b\\"
-        questions = self.graphics([*memory, question(_QUESTIONS)]) + _QUESTION_TEXT
+        can_show = f"\x1b_Gi={self._first_question};OK\x1b\\"
+        questions = self.graphics([*memory, question(self._first_question)])
+        questions += _QUESTION_TEXT
         saved = termios.tcgetattr(self._fd)
         reply, deadline = "", time.monotonic() + ASK_TIMEOUT_S
         try:
             ttymod.setraw(self._fd)
             self.write(questions)
-            while not _LAST_ANSWER.search(reply):
+            # tmux answers the last question itself, before the picture's answer
+            # has come back from the terminal around it.
+            while not _LAST_ANSWER.search(reply) or (
+                self.tmux is not None and can_show not in reply
+            ):
                 left = deadline - time.monotonic()
                 if left <= 0 or not select.select([self._fd], [], [], left)[0]:
                     break

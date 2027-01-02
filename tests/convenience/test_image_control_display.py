@@ -19,6 +19,7 @@ from cellier.convenience.layout._shared import appearance_targets
 from cellier.convenience.layout._walk import build_appearance_widgets
 from cellier.data.image._image_memory_store import ImageMemoryStore
 from cellier.scene.dims import spatial_axes
+from tests._terminal_case import TERMINAL
 
 
 def _image_control(gui, dim):
@@ -47,11 +48,11 @@ def _image_control(gui, dim):
     return viewer, image
 
 
-@pytest.fixture(params=["qt", "anywidget"])
+@pytest.fixture(params=["qt", "anywidget", TERMINAL])
 def gui(request):
     if request.param == "qt":
         request.getfixturevalue("qtbot")
-    else:
+    elif request.param == "anywidget":
         pytest.importorskip("anywidget")
     return request.param
 
@@ -71,6 +72,17 @@ def test_the_control_follows_the_viewer(gui):
 
     viewer.set_displayed_dimensions(("y", "x"))
     assert image.n_displayed_dimensions == 2
+
+
+@pytest.mark.parametrize("gui", [TERMINAL])
+def test_the_terminal_render_mode_row_appears_in_3d(gui):
+    viewer, image = _image_control(gui, "2d")
+    render_mode = image.rows[("single", None, "render_mode")]
+    assert not render_mode.display
+
+    viewer.set_displayed_dimensions(("z", "y", "x"))
+
+    assert render_mode.display
 
 
 def test_the_qt_render_mode_row_appears_in_3d(qtbot):

@@ -8,6 +8,7 @@ mostly before that loop runs.
 from __future__ import annotations
 
 import asyncio
+import atexit
 import sys
 import threading
 from typing import Any
@@ -16,6 +17,8 @@ from rendercanvas.asyncio import AsyncioLoop
 from rendercanvas.base import BaseCanvasGroup
 
 _local = threading.local()
+#: How long the end of a program waits for its tasks.
+END_TIMEOUT_S = 2.0
 
 
 def viewer_loop() -> asyncio.AbstractEventLoop:
@@ -43,7 +46,24 @@ def viewer_loop() -> asyncio.AbstractEventLoop:
     loop = getattr(_local, "loop", None)
     if loop is None or loop.is_closed():
         loop = _local.loop = asyncio.new_event_loop()
+        if threading.current_thread() is threading.main_thread():
+            atexit.register(_end, loop)
     return loop
+
+
+def _end(loop: asyncio.AbstractEventLoop) -> None:
+    """Cancel what still waits on *loop* at the end of the program.
+
+    Python would print a complaint for each such task.
+    """
+    if loop.is_running() or loop.is_closed():
+        return
+    tasks = asyncio.all_tasks(loop)
+    for task in tasks:
+        task.cancel()
+    if tasks:
+        loop.run_until_complete(asyncio.wait(tasks, timeout=END_TIMEOUT_S))
+    loop.close()
 
 
 class TerminalLoop(AsyncioLoop):

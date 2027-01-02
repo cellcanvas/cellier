@@ -1,16 +1,24 @@
 """One call that shows a viewer in the way that suits where it is called.
 
-For those who prefer one entry point to a clear one; ``run_qt``, ``show_qt``
-and ``show_notebook`` say what they do.  This file uses public functions only,
-so it can be copied and changed.
+For those who prefer one entry point to a clear one; ``run_qt``, ``show_qt``,
+``show_notebook``, ``run_terminal`` and ``show_terminal`` say what they do.
+This file uses public functions only, so it can be copied and changed.
 """
 
 from __future__ import annotations
 
+import os
 import sys
 from typing import TYPE_CHECKING, Any, Literal
 
-from cellier.convenience._launch import ViewerHandle, run_qt, show_notebook, show_qt
+from cellier.convenience._launch import (
+    ViewerHandle,
+    run_qt,
+    run_terminal,
+    show_notebook,
+    show_qt,
+    show_terminal,
+)
 
 if TYPE_CHECKING:
     from cellier.convenience._ortho_viewer import OrthoViewer
@@ -41,11 +49,16 @@ def where() -> Literal["notebook", "prompt", "script"]:
 def guess_gui() -> GuiName:
     """The ``gui`` to make a viewer with, here, for `run` to show it.
 
-    ``"anywidget"`` in a notebook and ``"qt"`` anywhere else.  Spyder and the
-    Jupyter console use a notebook's kernel and cannot show its widgets: pass
-    ``gui="qt"`` there.
+    ``"anywidget"`` in a notebook, ``"terminal"`` in a terminal over ssh, and
+    ``"qt"`` anywhere else.  Spyder and the Jupyter console use a notebook's
+    kernel and cannot show its widgets: pass ``gui="qt"`` there.
     """
-    return "anywidget" if where() == "notebook" else "qt"
+    if where() == "notebook":
+        return "anywidget"
+    over_ssh = "SSH_CONNECTION" in os.environ or "SSH_TTY" in os.environ
+    if over_ssh and sys.stdin.isatty():
+        return "terminal"
+    return "qt"
 
 
 def run(
@@ -78,6 +91,10 @@ def run(
     here = where()
     if viewer.gui == "anywidget" and here == "notebook":
         return show_notebook(viewer, layout, **options)
+    if viewer.gui == "terminal" and here == "prompt":
+        return show_terminal(viewer, layout, **options)
+    if viewer.gui == "terminal" and here == "script":
+        return run_terminal(viewer, layout, **options)
     if viewer.gui == "qt" and (here != "script" or _qt_is_running()):
         return show_qt(viewer, layout, **options)  # raises in marimo
     if viewer.gui == "qt":

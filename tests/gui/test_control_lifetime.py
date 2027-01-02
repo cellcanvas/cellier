@@ -27,6 +27,7 @@ from cellier.visuals import (
     RenderPlane,
 )
 from cellier.visuals._graph_memory import TrailConfig
+from tests._terminal_case import TERMINAL
 
 pytest.importorskip("superqt")
 pytest.importorskip("anywidget")
@@ -67,6 +68,10 @@ def _dims(toolkit):
         from cellier.gui.qt import QtDimsControl
 
         return QtDimsControl(**shared)
+    if toolkit == "terminal":
+        from cellier.gui.terminal._dims_panel import TerminalDimsControl
+
+        return TerminalDimsControl(**shared)
     from cellier.gui.anywidget import AnywidgetDimsPanel
 
     return AnywidgetDimsPanel(
@@ -134,6 +139,10 @@ def _build(kind, toolkit):
         import cellier.gui.qt.visuals as module
 
         name = f"Qt{kind}"
+    elif toolkit == "terminal":
+        import cellier.gui.terminal.visuals as module
+
+        name = f"Terminal{kind}"
     else:
         import cellier.gui.anywidget.visuals as module
 
@@ -148,7 +157,7 @@ def _connected(controller, kind, toolkit):
     return control
 
 
-@pytest.mark.parametrize("toolkit", ["qt", "anywidget"])
+@pytest.mark.parametrize("toolkit", ["qt", "anywidget", TERMINAL])
 @pytest.mark.parametrize("kind", ["dims", *_PANELS])
 def test_a_connected_control_outlives_its_last_reference(qtbot, kind, toolkit):
     """A program may keep only the element, or nothing."""
@@ -165,11 +174,12 @@ def test_a_connected_control_outlives_its_last_reference(qtbot, kind, toolkit):
     del element
 
 
+@pytest.mark.parametrize("toolkit", ["qt", TERMINAL])
 @pytest.mark.parametrize("kind", ["dims", *_PANELS])
-def test_a_closed_qt_control_is_freed(qtbot, kind):
-    """Qt only: anywidget itself holds every widget that reads its JS from a file."""
+def test_a_closed_control_is_freed(qtbot, kind, toolkit):
+    """Not anywidget: it holds every widget that reads its JS from a file."""
     controller = CellierController(gui="offscreen")
-    control = _connected(controller, kind, "qt")
+    control = _connected(controller, kind, toolkit)
     alive = weakref.ref(control)
 
     control.close()

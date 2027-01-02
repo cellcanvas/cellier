@@ -10,6 +10,8 @@ in a notebook six months later.
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 from cellier.controller import _RENDER_CONFIG_ROUTES
@@ -70,6 +72,29 @@ def _anywidget_panel(section: str):
     if section == "reduce_canvas_resolution_while_moving":
         return AnywidgetReduceResolutionControls(ReduceCanvasResolutionConfig())
     return AnywidgetTemporalControls(TemporalAccumulationConfig())
+
+
+def _terminal_panel(section: str):
+    from cellier.gui.terminal.render import (
+        TerminalAmbientOcclusionControls,
+        TerminalOutlineControls,
+        TerminalReduceResolutionControls,
+        TerminalTemporalControls,
+    )
+    from cellier.render._config import (
+        AmbientOcclusionConfig,
+        OutlineConfig,
+        ReduceCanvasResolutionConfig,
+        TemporalAccumulationConfig,
+    )
+
+    if section == "ambient_occlusion":
+        return TerminalAmbientOcclusionControls(AmbientOcclusionConfig())
+    if section == "outline":
+        return TerminalOutlineControls(OutlineConfig())
+    if section == "reduce_canvas_resolution_while_moving":
+        return TerminalReduceResolutionControls(ReduceCanvasResolutionConfig())
+    return TerminalTemporalControls(TemporalAccumulationConfig())
 
 
 # ---------------------------------------------------------------------------
@@ -157,6 +182,13 @@ def test_the_anywidget_panel_draws_every_spec_control(section):
     assert {c["field"] for c in panel.controls} == {
         c.field for c in RENDER_CONTROLS[section]
     }
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX")
+@pytest.mark.parametrize("section", _SECTIONS)
+def test_the_terminal_panel_draws_every_spec_control(section):
+    panel = _terminal_panel(section)
+    assert set(panel._appliers) == {c.field for c in RENDER_CONTROLS[section]}
 
 
 @pytest.mark.parametrize("section", _SECTIONS)

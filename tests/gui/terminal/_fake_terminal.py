@@ -128,6 +128,7 @@ class FakeLink(TerminalLink):
         terminal.link = self
         self.lost = False
         self._owners = {}
+        self.tmux = None
         self.settings = choose_settings(answers, **options)
         self.cell = 10, 20
 
@@ -148,10 +149,14 @@ class FakeSurface:
 
     def __init__(self, link: FakeLink, place: Place = _PLACE) -> None:
         self.link, self.at = link, place
+        self.repainted = 0
         self.in_front: list[tuple[float, float, float, float]] = []
 
     def place(self) -> Place:
         return self.at
+
+    def repaint(self) -> None:
+        self.repainted += 1
 
     def covered(self) -> list[tuple[float, float, float, float]]:
         return self.in_front
