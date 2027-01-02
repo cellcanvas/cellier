@@ -211,4 +211,5 @@ async def test_invalidating_painted_regions_with_nothing_loaded(visual_setup):
     """Nothing registered for the store yet: nothing is touched."""
     ctrl, _gfx_visual = visual_setup
     (store,) = ctrl._render_manager._slice_coordinator._data_stores.values()
-    assert ctrl._invalidate_painted_regions(store.id, (((0, 16), (0, 16)),)) == []
+    regions = (((0, 16), (0, 16)),)
+    assert ctrl._invalidate_painted_regions(store.id, regions, keep_drawn=True) == []

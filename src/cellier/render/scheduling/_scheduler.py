@@ -143,7 +143,9 @@ class ChunkScheduler:
 
     # -- invalidation --------------------------------------------------------
 
-    def invalidate(self, store_id: Any, region: Any = None) -> list[int]:
+    def invalidate(
+        self, store_id: Any, region: Any = None, *, keep_drawn: bool = False
+    ) -> list[int]:
         """Forget data read from a store in *region*.
 
         Takes effect immediately: touched caches are redrawn, and invalidated
@@ -156,13 +158,16 @@ class ChunkScheduler:
         region : Any
             Handed to each cache's ``Residency.keys_in_region``; ``None`` is
             everything.
+        keep_drawn : bool
+            Leave wanted data on the screen until its re-read replaces it; see
+            `SchedulerCore.invalidate`.
 
         Returns
         -------
         list[int]
             The caches touched.
         """
-        touched = self.core.invalidate(store_id, region)
+        touched = self.core.invalidate(store_id, region, keep_drawn=keep_drawn)
         if touched and not self._closed:
             self._pump()
             self._draw_caches(touched)

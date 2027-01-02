@@ -317,7 +317,11 @@ class RenderManager:
             canvas_view.hold_draws(seconds, waiting)
 
     def invalidate_store(
-        self, store_id: UUID, regions: tuple | None = None
+        self,
+        store_id: UUID,
+        regions: tuple | None = None,
+        *,
+        keep_drawn: bool = False,
     ) -> list[int]:
         """Forget GPU data read from a store, where it changed.
 
@@ -330,13 +334,16 @@ class RenderManager:
             The store that changed.
         regions : tuple of DataRegion or None
             Level-0 data regions, as ``StoreChange.regions`` carries them.
+        keep_drawn : bool
+            Leave wanted bricks on the screen until the new ones replace them,
+            instead of leaving holes meanwhile.
 
         Returns
         -------
         list[int]
             The atlases touched.
         """
-        return self._scheduler.invalidate(store_id, regions)
+        return self._scheduler.invalidate(store_id, regions, keep_drawn=keep_drawn)
 
     @property
     def config(self) -> RenderManagerConfig:

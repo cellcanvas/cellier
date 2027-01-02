@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 import tensorstore as ts
 from pydantic import PrivateAttr
-from scipy.ndimage import binary_erosion
+from scipy.ndimage import binary_dilation, binary_erosion
 
 from cellier.controller import CellierController
 from cellier.data import MultiscaleZarrDataStore
@@ -315,21 +315,38 @@ async def test_the_viewer_goes_on_during_a_commit(session):
     ("canvas", "level"), [(128, 1), (40, 2)], ids=["fine level", "coarse level"]
 )
 @pytest.mark.parametrize("how", ["commit", "autosave"])
-async def test_no_frame_shows_the_old_data(session, how, canvas, level):
+async def test_a_save_changes_nothing_on_the_screen(session, how, canvas, level):
+    """Not the new paint, nor earlier paint and labels beside it."""
     s = await session(canvas=canvas).start()
+    s.stroke((4, 10), (4, 50))
+    s.paint._do_autosave()
+    await s.until(lambda: not s.paint._saves)
     before = s.draw()
-    s.paint.brush_radius_voxels = 12.0
-    s.stroke((30, 20), (30, 44))
+    s.paint.brush_value = 5
+    s.paint.brush_radius_voxels = 10.0
+    s.stroke((20, 20), (20, 44))  # reaches into the same bricks
     shown = s.draw()
-    inside = _inside(before, shown)
     (cache,) = s.controller.render_manager.scheduler.core._caches.values()
     wanted = cache.registry.tier == int(Tier.VISIBLE)
     assert level in unpack_keys(cache.registry.key[wanted])[0]
 
-    async def look(until) -> None:
+    after = []  # the frames once the cover is gone
+    anything_else = np.ones(shown.shape[:2], bool)
+    if level > 1:
+        # Coarser data has a coarser rim than the paint that covers it.
+        new = (shown != before).any(axis=-1)
+        anything_else = ~binary_dilation(new, iterations=2) | binary_erosion(
+            new, np.ones((3, 3)), iterations=4
+        )
+
+    async def look(until, where=...) -> None:
         n_frames = 0
         while n_frames < 10 or not until():
-            np.testing.assert_array_equal(s.draw()[inside], shown[inside])
+            covered = bool(s.paint._saves)
+            frame = s.draw()
+            np.testing.assert_array_equal(frame[where], shown[where])
+            if not covered:
+                after.append(frame)
             n_frames += 1
             await asyncio.sleep(0.002)
 
@@ -339,25 +356,44 @@ async def test_no_frame_shows_the_old_data(session, how, canvas, level):
         s.paint.commit() if how == "commit" else s.paint._do_autosave()
         await look(until=lambda: True)
         # ... while it is in the store but not loaded, ...
-        invalidate = s.paint._invalidate_bricks
+        invalidate = s.paint._invalidate
 
-        def hold_loading(bricks):
+        def hold_loading(regions):
             s.disk.may_read.clear()
-            return invalidate(bricks)
+            return invalidate(regions)
 
-        s.paint._invalidate_bricks = hold_loading
+        s.paint._invalidate = hold_loading
         s.disk.may_write.set()
         await look(until=lambda: not s.paint.is_saving)
         assert s.paint._saves
         # ... and as it arrives.
         s.disk.may_read.set()
-        await look(until=lambda: not s.paint._saves)
+        await look(until=lambda: not s.paint._saves, where=anything_else)
 
-    # The cover is gone, and the loaded data looks the same.
+    # The cover is gone, and what is shown is what is in the store.
     gfx = s.controller.render_manager._scenes[s.scene.id].get_visual(s.visual.id)
     assert gfx._paint_slot_manager.n_allocated == 0
-    await look(until=lambda: True)
+    await look(until=lambda: True, where=anything_else)
     assert s.over == (how == "commit")
+    s.controller.render_manager.invalidate_store(s.store.id)
+    await drain_loading(s.controller)
+    for frame in after:
+        np.testing.assert_array_equal(frame, s.draw())
+
+
+async def test_a_save_loads_only_what_was_painted_again(session):
+    s = await session().start()
+    core = s.controller.render_manager.scheduler.core
+    read = []
+    core.trace = lambda kind, what: read.append(what[1]) if kind == "issue" else None
+    s.stroke((24, 40))  # radius 3, in the middle of a brick of 16
+
+    s.paint._do_autosave()
+    await s.until(lambda: not s.paint._saves)
+
+    levels, _, grids = unpack_keys(np.array(read))
+    fine = grids[levels == 1]
+    assert fine[:, :2].tolist() == [[1, 2]]
 
 
 async def test_strokes_during_a_save_belong_to_the_next(session):

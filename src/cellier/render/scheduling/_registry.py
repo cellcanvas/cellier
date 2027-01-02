@@ -47,7 +47,9 @@ class CacheRegistry:
         ``int64``, sorted ascending, unique among live rows.
     state, tier, cls, rank, slot, slice_id, wanted_gen, attempts, retry_at,
     stale : np.ndarray
-        One entry per row.  ``state == DEAD`` marks a deleted row.
+        One entry per row.  ``state == DEAD`` marks a deleted row.  A row
+        that holds a slot without being ``RESIDENT`` is outdated: its old data
+        stays drawn until its re-read is committed into the same slot.
     """
 
     def __init__(self) -> None:

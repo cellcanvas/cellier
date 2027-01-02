@@ -14609,12 +14609,14 @@ class CellierController:
         if canvas_view is not None:
             canvas_view._unlock_input(owner_id)
 
-    def _invalidate_painted_regions(self, store_id: UUID, regions: tuple) -> list[int]:
-        """Drop GPU data painted over, so the next reslice fetches it again.
+    def _invalidate_painted_regions(
+        self, store_id: UUID, regions: tuple, *, keep_drawn: bool
+    ) -> list[int]:
+        """Load again what was painted over.
 
         Used by `MultiscalePaintController` after flushing a paint
-        transaction.  Every atlas reading the store drops its resident bricks
-        and tiles that overlap *regions*, at every level.
+        transaction.  Every atlas reading the store fetches its wanted bricks
+        and tiles that overlap *regions* again, at every level.
 
         Parameters
         ----------
@@ -14622,13 +14624,18 @@ class CellierController:
             The painted store.
         regions : tuple of DataRegion
             Level-0 data regions, one ``(start, stop)`` per data axis each.
+        keep_drawn : bool
+            Draw the old bricks until the new ones are there.  For as long as
+            the painted cover lies over them, the picture is right.
 
         Returns
         -------
         list[int]
             The atlases touched.
         """
-        return self._render_manager.invalidate_store(store_id, regions)
+        return self._render_manager.invalidate_store(
+            store_id, regions, keep_drawn=keep_drawn
+        )
 
     def _patch_painted_tiles_2d(
         self,

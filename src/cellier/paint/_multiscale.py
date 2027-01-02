@@ -16,8 +16,9 @@ A save (commit or autosave)
    to the next one.
 2. On a worker thread: waits for the old values still being read, then writes
    the paint and the coarser levels over it in one transaction.
-3. Back on the event loop: has the visual load the saved bricks again.  The
-   cover stays until they are on the GPU, so the old data never shows.
+3. Back on the event loop: has the visual load the saved bricks again.  Until
+   they are on the GPU the old bricks and the cover stay, which together show
+   what was saved.
 
 If a save fails, its paint goes back under the unsaved paint, and the session
 goes on (also after a failed commit).
@@ -72,6 +73,8 @@ class _Save:
     previous: _Save | None
     job: Future | None = None
     buffer: TensorStoreWriteBuffer | None = None
+    #: Level-0 boxes round all the paint that the job writes.
+    regions: tuple = ()
     #: `MultiscalePaintController._on_save_done` has run.
     handled: bool = False
     #: In the store, and being loaded again.
@@ -415,6 +418,7 @@ class MultiscalePaintController(AbstractPaintController):
         try:
             for part in parts:
                 save.buffer.stage(*part.paint.voxels())
+                save.regions += part.paint.boxes()
             rebuild_pyramid(
                 save.buffer.transaction,
                 stores,
@@ -452,7 +456,7 @@ class MultiscalePaintController(AbstractPaintController):
         else:
             self._autosave_count += 1
             self._last_autosave_time = datetime.now()
-        self._invalidate_bricks(set().union(*(part.bricks for part in done)))
+        self._invalidate(save.regions)
         if self._is_shown():
             self._controller.reslice_visual(self._visual_id)
         if _loop_is_running():
@@ -626,28 +630,24 @@ class MultiscalePaintController(AbstractPaintController):
         if self._ended and not self._saves:
             self._teardown()
 
-    def _invalidate_bricks(self, bricks: set[BrickKey]) -> list[int]:
-        """Drop GPU data over level-0 bricks, at every level.
+    def _invalidate(self, regions: tuple) -> list[int]:
+        """Load level-0 regions again, at every level.
 
-        Each brick becomes a level-0 data region; the chunk scheduler drops
-        the resident bricks and tiles of every atlas reading this store that
-        overlap one, and fetches the wanted ones again.  Coarser levels are
-        covered too: the save rewrote them.
+        The chunk scheduler fetches the wanted bricks and tiles over them again,
+        for every atlas reading this store.  Coarser levels are covered too: the
+        save rewrote them.
 
         Returns
         -------
         list[int]
             The atlases touched.
         """
-        if not bricks:
+        if not regions:
             return []
-        bs = self._write_layer.block_size
-        regions = tuple(
-            tuple((g * bs, (g + 1) * bs) for g in key.grid_coords)
-            for key in sorted(bricks)
-        )
+        # Without an event loop nothing loads, and the cover goes at once: the
+        # old data must not be left without it.
         return self._controller._invalidate_painted_regions(
-            self._data_store.id, regions
+            self._data_store.id, regions, keep_drawn=_loop_is_running()
         )
 
     def __repr__(self) -> str:

@@ -276,7 +276,10 @@ class RegistryView:
     Attributes
     ----------
     key, state, tier, cls, rank, slot, slice_id, wanted_gen : np.ndarray
-        The registry columns.  ``slot`` is -1 when the record holds none.
+        The registry columns.  ``slot`` is -1 when the record holds none.  A
+        ``RESIDENT`` record holds one, and so does an outdated one: a
+        ``VISIBLE`` record that is read again while its old data stays drawn
+        (`SchedulerCore.invalidate` with *keep_drawn*).
     generation : int
         The cache's current pass generation.
     complete : bool
@@ -304,10 +307,10 @@ class RegistryView:
         return cls(**columns, generation=generation, complete=complete)
 
     def paint_groups(self) -> list[np.ndarray]:
-        """Resident record indices, grouped in painter's order.
+        """Indices of the records that hold a slot, in painter's order.
 
         Background first, only while the ``VISIBLE`` set is incomplete, then
-        the foreground: every ``VISIBLE`` resident.
+        the foreground: every ``VISIBLE`` record with a slot.
 
         The background is grouped by *slice generation*: each record takes
         the newest ``wanted_gen`` among the residents sharing its slice id,
@@ -324,7 +327,7 @@ class RegistryView:
             Index arrays into this view.  The last is the foreground (it may
             be empty).
         """
-        resident = self.state == ChunkState.RESIDENT
+        resident = self.slot >= 0  # or outdated, and still drawn
         foreground = np.flatnonzero(resident & (self.tier == Tier.VISIBLE))
         if self.complete:
             return [foreground]
@@ -363,7 +366,7 @@ class RegistryView:
         list[np.ndarray]
             Index arrays into this view; the last is the foreground.
         """
-        resident = self.state == ChunkState.RESIDENT
+        resident = self.slot >= 0  # or outdated, and still drawn
         visible = self.tier == Tier.VISIBLE
         foreground = np.flatnonzero(resident & visible)
         if self.complete:
@@ -407,7 +410,7 @@ class RegistryView:
         n_background : int
             How many leading groups are step 1's.
         """
-        resident = self.state == ChunkState.RESIDENT
+        resident = self.slot >= 0  # or outdated, and still drawn
         visible = self.tier == Tier.VISIBLE
         foreground = resident & visible
         if self.complete:

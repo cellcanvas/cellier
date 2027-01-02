@@ -395,6 +395,8 @@ class SchedulerCore:
         wanted[hit] = True
         dropped = (reg.tier == _VISIBLE) & ~wanted & (reg.state != DEAD)
         reg.tier[dropped] = _RECENT
+        # Only what is in view stays drawn while it is outdated.
+        self._release_slots(cache, dropped & (reg.state != _RESIDENT))
         doomed = dropped & ((reg.state == _QUEUED) | (reg.state == _FAILED))
         reg.kill(np.flatnonzero(doomed))
 
@@ -413,6 +415,13 @@ class SchedulerCore:
         cache.queue_dirty = True
         if self.trace is not None:
             self.trace("pass", (cache.cache_id, gen, keys.copy(), cls.copy()))
+
+    def _release_slots(self, cache: _Cache, mask: np.ndarray) -> None:
+        """Free the slots that the rows in *mask* hold."""
+        reg = cache.registry
+        rows = np.flatnonzero(mask & (reg.slot >= 0))
+        cache.free.extend(reg.slot[rows].tolist())
+        reg.slot[rows] = -1
 
     # -- fetching ----------------------------------------------------------------
 
@@ -784,7 +793,10 @@ class SchedulerCore:
             key = int(reg.key[row])
             data = cache.arrived.pop(key)
             visible = reg.tier[row] == _VISIBLE
-            if cache.free:
+            if reg.slot[row] >= 0:
+                # Outdated, and drawn until now: replaced where it is.
+                slot = int(reg.slot[row])
+            elif cache.free:
                 slot = cache.free.pop()
             else:
                 if victims is None:
@@ -881,7 +893,9 @@ class SchedulerCore:
 
     # -- invalidation ------------------------------------------------------------
 
-    def invalidate(self, store_id: Any, region: Any = None) -> list[int]:
+    def invalidate(
+        self, store_id: Any, region: Any = None, *, keep_drawn: bool = False
+    ) -> list[int]:
         """Forget data read from a store in *region* (all of it for ``None``).
 
         A cache is on the store if its latest desired set named it.
@@ -890,6 +904,13 @@ class SchedulerCore:
         ``RESIDENT``, ``ARRIVED`` and ``FAILED`` records give up their data
         and slot.  Each is requeued if ``VISIBLE`` and deleted if ``RECENT``.
         ``QUEUED`` records have read nothing and are left alone.
+
+        With *keep_drawn*, a ``VISIBLE`` ``RESIDENT`` record is *outdated*
+        instead: it is requeued too, but keeps its slot, so the old data stays
+        drawn until the re-read is committed into that slot.  It does not count
+        as resident meanwhile.  It loses the slot when it leaves the desired
+        set, or at an invalidation without *keep_drawn*, and keeps it when its
+        reads fail.
 
         For a ``commit_stale`` cache, a stale read lands as kept instead of
         being dropped, and a ``VISIBLE`` ``ARRIVED`` result is moved to the
@@ -901,6 +922,9 @@ class SchedulerCore:
             The store's id, as `store_key` gives it.
         region : Any
             Handed to each cache's ``Residency.keys_in_region``.
+        keep_drawn : bool
+            Keep showing the old data until the new data is there.  Only right
+            when the caller makes up for the difference, as paint does.
 
         Returns
         -------
@@ -939,8 +963,8 @@ class SchedulerCore:
                 | (reg.state == _ARRIVED)
                 | (reg.state == _FAILED)
             )
-            for row in np.flatnonzero(lose & (reg.state == _RESIDENT)).tolist():
-                cache.free.append(int(reg.slot[row]))
+            kept = (reg.tier == _VISIBLE) if keep_drawn else np.zeros(len(hit), bool)
+            self._release_slots(cache, hit & ~kept)
             keep = cache.policy.commit_stale
             arrived_hit = lose & (reg.state == _ARRIVED)
             for key, tier in zip(
@@ -953,7 +977,6 @@ class SchedulerCore:
                     cache.stale[int(key)] = data
             if not cache.arrived and not cache.stale:
                 cache.arrived_since = None
-            reg.slot[lose] = -1
             requeue = lose & (reg.tier == _VISIBLE)
             reg.state[requeue] = _QUEUED
             reg.attempts[requeue] = 0

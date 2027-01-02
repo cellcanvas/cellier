@@ -109,6 +109,30 @@ class UnsavedPaint:
             values.append(tile_values[rows, cols][keep])
         return np.concatenate(indices), np.concatenate(values)
 
+    def boxes(self) -> tuple[tuple[tuple[int, int], ...], ...]:
+        """The box around the paint in each cube of *tile_size*.
+
+        Returns
+        -------
+        tuple
+            One box per cube with paint in it: ``(start, stop)`` per axis.
+        """
+        found: dict[tuple[int, ...], np.ndarray] = {}
+        for tile, (_, painted) in self._tiles.items():
+            start = np.stack(np.unravel_index(tile, self._grid)) * self._extent
+            cube = tuple((start // self._tile_size).tolist())
+            stop = start + 1
+            for axis, other in ((self._rows, 1), (self._cols, 0)):
+                at = np.flatnonzero(painted.any(axis=other))
+                start[axis], stop[axis] = start[axis] + at[0], start[axis] + at[-1] + 1
+            if cube in found:
+                start = np.minimum(start, found[cube][0])
+                stop = np.maximum(stop, found[cube][1])
+            found[cube] = np.stack((start, stop))
+        return tuple(
+            tuple(zip(*box.tolist(), strict=True)) for _, box in sorted(found.items())
+        )
+
     def add_below(self, older: UnsavedPaint) -> None:
         """Take over *older*'s voxels, except where there is newer paint here."""
         for tile, (old_values, old_painted) in older._tiles.items():

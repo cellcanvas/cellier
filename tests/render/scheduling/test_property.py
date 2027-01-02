@@ -319,8 +319,12 @@ class Environment:
                     key = pack(level, t, gy, gx)
                     if hit(key):
                         self.versions[key] += 1
-        self.core.invalidate(self.store.id, hit)
+        self._announce(hit)
         self.issue()
+
+    def _announce(self, hit) -> None:
+        """Tell the scheduler which keys changed."""
+        self.core.invalidate(self.store.id, hit)
 
     def prefill(self, max_passes: int = 200) -> None:
         """Fill every cache's slots with residents, as after a long session."""
@@ -435,7 +439,8 @@ class Environment:
         live = reg.state != DEAD
         # 1: slot conservation.
         free = core.free_slots(cache_id)
-        resident = live & (reg.state == _RESIDENT)
+        outdated = self._outdated_keys(cache_id)
+        resident = live & ((reg.state == _RESIDENT) | np.isin(reg.key, list(outdated)))
         slots = reg.slot[resident].tolist()
         assert len(set(free)) == len(free)
         assert len(set(slots)) == len(slots)
@@ -483,12 +488,15 @@ class Environment:
         drawn = sorted(set(residency.lut.values()))
         if drawn:
             rows, found = reg.find_many(np.asarray(drawn, dtype=reg.key.dtype))
-            resident = found & (reg.state[rows] == _RESIDENT)
+            resident = found & (
+                (reg.state[rows] == _RESIDENT) | np.isin(reg.key[rows], list(outdated))
+            )
             assert resident.all(), [k for k, ok in zip(drawn, resident) if not ok]
             for key, row in zip(drawn, rows.tolist()):
                 slot_key, data = residency.slots[int(reg.slot[row])]
                 assert slot_key == key
-                assert data == self.versions[key], f"stale draw of {key}"
+                expected = outdated.get(key, self.versions[key])
+                assert data == expected, f"stale draw of {key}"
         # 6: a complete backstop covers its cells with the current slice.
         t = self.t_of.get(cache_id)
         backstop = [k for k, c in wanted.items() if c == _BACKSTOP]
@@ -503,6 +511,10 @@ class Environment:
                         f"cache {cache_id}: old slice drawn over a complete backstop"
                     )
 
+    def _outdated_keys(self, cache_id: int) -> dict[int, int]:
+        """The keys that may be drawn with old data: ``key -> version``."""
+        return {}
+
     def _max_attempts(self, cache_id: int) -> int:
         """Reads of a key before the cache gives it up."""
         return self.config.retry_max_attempts
@@ -516,7 +528,8 @@ class Environment:
             (reg.state == _FAILED) & (reg.attempts >= self._max_attempts(cache_id))
         )
         background_on = not done[visible].all()
-        rows = np.flatnonzero(live & (reg.state == _RESIDENT)).tolist()
+        outdated = np.isin(reg.key, list(self._outdated_keys(cache_id)))
+        rows = np.flatnonzero(live & ((reg.state == _RESIDENT) | outdated)).tolist()
         group_gen: dict[int, int] = {}
         for r in rows:
             if reg.tier[r] != _VISIBLE:
