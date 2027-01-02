@@ -9,6 +9,7 @@ from __future__ import annotations
 import _posixshmem
 import base64
 import io
+import math
 import mmap
 import os
 import re
@@ -131,6 +132,11 @@ class FakeLink(TerminalLink):
         self.tmux = None
         self.settings = choose_settings(answers, **options)
         self.cell = 10, 20
+        self._last_window, self._resized_at = self.window(), -math.inf
+
+    def window(self) -> tuple[int, int, int, int]:
+        rows, columns, width, height = self.size()
+        return rows, columns, columns * width, rows * height
 
     def size(self) -> tuple[int, int, int, int]:
         return 24, 80, *self.cell

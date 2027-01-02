@@ -8,6 +8,7 @@ another inherits them, so they often describe a different one.
 from __future__ import annotations
 
 import fcntl
+import math
 import os
 import re
 import select
@@ -19,7 +20,12 @@ import tty as ttymod
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from cellier.gui.terminal import _shared_memory
-from cellier.gui.terminal._kitty import question, shared_memory_parts
+from cellier.gui.terminal._kitty import (
+    ASK_CELL,
+    CELL_ANSWER,
+    question,
+    shared_memory_parts,
+)
 from cellier.gui.terminal._tmux import TmuxPane
 from cellier.gui.terminal._transport import SharedMemoryTransport, TextTransport
 
@@ -46,7 +52,6 @@ _QUESTIONS = 1_000_000  # the numbers of questions start here
 _TRY_MEMORY = 999_999  # the number of the shared memory test
 _MOST_IN_TMUX = 15  # canvases
 _NAME = re.compile(r"\x1bP>\|([^\x1b]*)")
-_CELL = re.compile(r"\x1b\[6;(\d+);(\d+)t")
 _COLOR = re.compile(
     r"\x1b\](?:4;(\d+)|(10|11));rgb:([0-9a-f]+)/([0-9a-f]+)/([0-9a-f]+)", re.I
 )
@@ -57,7 +62,9 @@ _LAST_ANSWER = re.compile(r"\x1b\[\?[\d;]*c")
 # cell, the mouse in pixels, and one that every terminal answers.
 _QUESTION_TEXT = (
     "".join(f"\x1b]4;{number};?\x1b\\" for number in range(16))
-    + "\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b[>0q\x1b[16t\x1b[?1016$p\x1b[c"
+    + "\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b[>0q"
+    + ASK_CELL
+    + "\x1b[?1016$p\x1b[c"
 )
 
 
@@ -199,7 +206,7 @@ def choose_settings(
 def parse_answers(reply: str, *, pictures: bool, shared_memory: bool) -> Answers:
     """Read a terminal's *reply* to the questions."""
     name = _NAME.search(reply)
-    cell = _CELL.search(reply)
+    cell = CELL_ANSWER.search(reply)
     names = {"10": "foreground", "11": "background"}
     colors = {}
     for number, which, *channels in _COLOR.findall(reply):
@@ -214,6 +221,17 @@ def parse_answers(reply: str, *, pictures: bool, shared_memory: bool) -> Answers
         cell=(int(cell[2]), int(cell[1])) if cell else None,
         mouse_in_pixels=_MOUSE_IN_PIXELS.search(reply) is not None,
     )
+
+
+def _cell_side(pixels: int, count: int, told: int) -> int:
+    """A side of a cell, where *count* of them are in *pixels*.
+
+    The pixels may include an edge too narrow for another cell, as in Ghostty:
+    32 rows of 34 and an edge of 32 look like 32 rows of 35.  So what the
+    terminal *told* counts, unless it cannot be: then the cell has changed, and
+    the new one is not told yet.
+    """
+    return told if 0 <= pixels - count * told < 2 * told else pixels // count
 
 
 class TerminalLink:
@@ -262,6 +280,9 @@ class TerminalLink:
                 self.tmux.open()
                 self.tmux.route([self._first_question])
             self.answers = self._ask()
+            #: Width and height of a cell, as the terminal told last.
+            self.cell = self.answers.cell
+            self._last_window, self._resized_at = self.window(), -math.inf
             self._check_tmux()
             self._check_pictures()
             self.settings = choose_settings(
@@ -313,13 +334,30 @@ class TerminalLink:
 
     def size(self) -> tuple[int, int, int, int]:
         """Rows, columns, and the width and height of a cell in pixels."""
-        packed = fcntl.ioctl(self._fd, termios.TIOCGWINSZ, b"\0" * 8)
-        rows, columns, width, height = struct.unpack("HHHH", packed)
+        rows, columns, width, height = self.window()
         if columns and rows and width >= columns and height >= rows:
-            return rows, columns, width // columns, height // rows
+            told = self.cell or (0, 0)
+            return (
+                rows,
+                columns,
+                _cell_side(width, columns, told[0]),
+                _cell_side(height, rows, told[1]),
+            )
         # Not every terminal tells its size in pixels this way, and ssh does
         # not always pass it on.
-        return rows, columns, *(self.answers.cell or (10, 20))
+        return rows, columns, *(self.cell or (10, 20))
+
+    def window(self) -> tuple[int, int, int, int]:
+        """Rows, columns, and the width and height of the window in pixels."""
+        packed = fcntl.ioctl(self._fd, termios.TIOCGWINSZ, b"\0" * 8)
+        return struct.unpack("HHHH", packed)
+
+    def unchanged_for(self) -> float:
+        """Seconds since the window was first seen with its present size."""
+        now = time.monotonic()
+        if (window := self.window()) != self._last_window:
+            self._last_window, self._resized_at = window, now
+        return now - self._resized_at
 
     # -- pictures ----------------------------------------------------------------
 

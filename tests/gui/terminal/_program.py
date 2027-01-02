@@ -48,15 +48,20 @@ class OuterTerminal:
         rows: int = 30,
         columns: int = 100,
         cell: tuple[int, int] = (10, 20),
+        edge: tuple[int, int] = (0, 0),
         name: str = "ghostty 1.4.0",
         reads_memory: bool = True,
         env: dict | None = None,
     ) -> None:
         self.rows, self.columns, self.cell = rows, columns, cell
+        #: Pixels right of and below the cells, which its size includes.
+        self.edge = edge
         self.name, self.reads_memory = name, reads_memory
         self.master, slave = pty.openpty()
         self.resize(rows, columns)
         self.raw = b""
+        #: Seconds that an answer to a picture takes.
+        self.delay = 0.0
         #: (time, keys, data) of every picture that was shown.
         self.pictures: list[tuple[float, dict, bytes]] = []
         self.broken: list[str] = []
@@ -79,7 +84,8 @@ class OuterTerminal:
 
     def resize(self, rows: int, columns: int) -> None:
         self.rows, self.columns = rows, columns
-        width, height = columns * self.cell[0], rows * self.cell[1]
+        width = columns * self.cell[0] + self.edge[0]
+        height = rows * self.cell[1] + self.edge[1]
         packed = struct.pack("HHHH", rows, columns, width, height)
         fcntl.ioctl(self.master, termios.TIOCSWINSZ, packed)
 
@@ -167,7 +173,11 @@ class OuterTerminal:
             picture = base64.b64decode(payload)
             self.pictures.append((time.monotonic(), keys, picture))
         if keys.get("q") != "2":
-            self.type(f"\x1b_Gi={number};{message}\x1b\\")
+            answer = f"\x1b_Gi={number};{message}\x1b\\"
+            if self.delay:
+                threading.Timer(self.delay, self.type, [answer]).start()
+            else:
+                self.type(answer)
 
     def _read_memory(self, keys: dict, payload: bytes) -> str:
         if not self.reads_memory:

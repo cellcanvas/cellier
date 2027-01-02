@@ -115,6 +115,21 @@ def test_answers_do_not_get_in_the_way(tmux):
 
 
 @needs_tmux
+def test_the_last_answers_are_not_typed_at_the_shell(tmux):
+    server = tmux()
+    outer = server.attach()
+    _open(server)
+    outer.delay = 0.3
+    count = len(outer.pictures)
+    server.press("d")
+    assert wait(lambda: len(outer.pictures) > count)
+    _quit(server)
+    time.sleep(0.5)
+    assert "OK" not in server.screen()
+    assert server.traces() == []
+
+
+@needs_tmux
 def test_a_hidden_pane_gets_its_picture_when_it_is_seen(tmux):
     server = tmux()
     outer = server.attach()

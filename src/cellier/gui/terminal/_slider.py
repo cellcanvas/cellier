@@ -119,7 +119,11 @@ class TrackRow(Row):
     # -- picture -----------------------------------------------------------------
 
     def _parts(self, width: int) -> tuple[int, str]:
-        """Columns of the track, and the numbers, rounded if they have to be."""
+        """Columns of the track, and the numbers, rounded if they have to be.
+
+        Without room for both there is no track: a cut number would be another
+        one, and the keys still work.
+        """
         numbers = self._numbers()
         for digits in SHORTER:
             texts = [
@@ -131,7 +135,13 @@ class TrackRow(Row):
             # Three digits are worth a shorter track.
             if track >= (3 if digits == 3 else MIN_TRACK):
                 break
-        return max(3, track), " ".join(texts[: len(numbers)])
+        if track >= 3:
+            return track, " ".join(texts[: len(numbers)])
+        for digits in SHORTER:
+            text = " ".join(shorten(self._text(n), digits) for n in numbers)
+            if len(text) < width:
+                break
+        return 0, text
 
     def _at(self, number: float, track: int) -> int:
         span = self.high - self.low
@@ -199,14 +209,18 @@ class TrackRow(Row):
 
     # -- mouse -------------------------------------------------------------------
 
+    def _track(self) -> int:
+        """Columns of the track now.  0 where there is no room for one."""
+        return self._parts(max(0, self.size.width - self.label_width))[0]
+
     def _number_at(self, event: events.MouseEvent) -> float:
-        track, _text = self._parts(max(0, self.size.width - self.label_width))
+        track = self._track()
         fraction = min(1.0, max(0.0, (self.column(event) - 0.5) / (track - 1)))
         return self.low + fraction * (self.high - self.low)
 
     def on_mouse_down(self, event: events.MouseDown) -> None:
         event.stop()
-        if self.is_disabled or self.column(event) < 0:
+        if self.is_disabled or self.column(event) < 0 or not self._track():
             return
         self._dragging, self._not_sent = True, self.value
         self.capture_mouse()

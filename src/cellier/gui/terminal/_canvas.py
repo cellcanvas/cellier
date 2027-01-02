@@ -37,6 +37,11 @@ ASK_AGAIN_S = 5.0
 ASK_AGAIN_IN_TMUX_S = 0.5
 #: A refused picture is sent again after these, and then at the last interval.
 REFUSED_S = (0.0, 0.1, 0.5, 2.0, 5.0, 15.0)
+#: Above the text, no picture is sent before the window has kept its size for
+#: this long.  VS Code's terminal stops for good when it is resized while it
+#: decodes a picture (xterm.js 6.1: "improper continuation due to previous async
+#: handler, giving up parsing"), and a window is resized in many steps.
+RESIZE_QUIET_S = 0.5
 #: Input is handed over this often while a draw has to wait.
 INPUT_INTERVAL_S = 1 / 60
 
@@ -160,6 +165,8 @@ class TextualTerminalRenderCanvas(BaseRenderCanvas):
         self._is_sent = self._is_exact = False
         #: Send the same picture once more.
         self._again = False
+        #: The viewer is about to close: nothing more is sent.
+        self._is_leaving = False
         self._no_answer = False
         self._refused_in_a_row, self._refused_at = 0, 0.0
         #: Under the text: the number written last.
@@ -208,6 +215,17 @@ class TextualTerminalRenderCanvas(BaseRenderCanvas):
         self.resized()
         self.listener.on_connected()
 
+    def finish(self) -> bool:
+        """Send no more pictures; return whether answers are still due.
+
+        One that came after the terminal was given back would be typed at the
+        shell.  `detach` ends this.
+        """
+        self._is_leaving = True
+        # Without a number it is still being encoded, and need not be written.
+        self._on_their_way = [s for s in self._on_their_way if s.number is not None]
+        return bool(self._on_their_way)
+
     def detach(self) -> None:
         """Take the canvas off its surface and its pictures off the terminal."""
         if self._surface is None or self._numbers is None:
@@ -220,7 +238,7 @@ class TextualTerminalRenderCanvas(BaseRenderCanvas):
         self._held = set()
         self._stop_waiting()
         self._stop_timers()
-        self._is_sent = self._is_exact = self._again = False
+        self._is_sent = self._is_exact = self._again = self._is_leaving = False
         self._refused_in_a_row = 0
         self.traffic = Traffic()
 
@@ -338,9 +356,21 @@ class TextualTerminalRenderCanvas(BaseRenderCanvas):
         return (
             self._surface is not None
             and not self._is_closed
+            and not self._is_leaving
             and not self._no_answer
             and len(self._on_their_way) < self._surface.link.settings.in_flight
+            and not self._is_resizing()
         )
+
+    def _is_resizing(self) -> bool:
+        """Whether a picture has to wait for the window; then goes on by itself."""
+        link = self._surface.link
+        if link.settings.layer != "above":
+            return False
+        wait = RESIZE_QUIET_S - link.unchanged_for()
+        if wait > 0:
+            self._start_timer("resize", wait, self._go_on)
+        return wait > 0
 
     def _go_on(self) -> None:
         """Do what the limit held up, if it can be done now."""
@@ -415,6 +445,11 @@ class TextualTerminalRenderCanvas(BaseRenderCanvas):
             self._is_sent = self._is_exact = False
             self._go_on()
             raise error
+        if self._is_resizing():
+            # It has the old size; the timer sends one of the new size.
+            self._on_their_way.remove(sent)
+            self._is_sent, self._again = False, True
+            return
         self._write_picture(sent, result[0], shape)
 
     def _write_picture(self, sent: _Sent, parts: Parts, shape: tuple) -> None:
@@ -567,7 +602,7 @@ class TextualTerminalRenderCanvas(BaseRenderCanvas):
 
         The pictures may still be on their way, so their shared memory stays.
         """
-        if self._surface is None or self._numbers is None:
+        if self._surface is None or self._numbers is None or self._is_leaving:
             return
         self._no_answer = True
         self.traffic = self.traffic._replace(waiting=True)

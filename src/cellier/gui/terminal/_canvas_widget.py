@@ -29,7 +29,7 @@ _HOLE = "\ue0ff"
 _HOLES = re.compile(_HOLE + "+")
 #: VS Code tells a program its new size before its own grid has it.  What is
 #: painted in between is partly lost.
-RESIZE_QUIET_S = 0.3
+REPAINT_AFTER_S = 0.3
 #: rendercanvas's number for each of Textual's mouse buttons.
 _BUTTONS = {1: 1, 2: 3, 3: 2}
 
@@ -99,7 +99,19 @@ class CanvasWidget(Widget, can_focus=True):
         self.refresh()
 
     def leave(self) -> None:
-        """Take the canvas off the terminal."""
+        """Take the canvas off the terminal.
+
+        When the app is closing it does so itself, after the last answers.
+        """
+        if self._viewer_app is None or not self._viewer_app.is_leaving:
+            self._take_off()
+
+    def leave_now_if_closing(self) -> None:
+        """Give the canvas to another app, which shows it again already."""
+        if self._viewer_app.is_leaving:
+            self._take_off()
+
+    def _take_off(self) -> None:
         if self.canvas.surface is self:
             self.canvas.detach()
 
@@ -142,11 +154,14 @@ class CanvasWidget(Widget, can_focus=True):
         self._viewer_app = self.app
 
     def on_unmount(self) -> None:
-        self.leave()
+        self._take_off()
 
     def on_resize(self) -> None:
         if not self.size:  # hidden, or no room for it
             return
+        shown_by = self.canvas.surface
+        if isinstance(shown_by, CanvasWidget) and shown_by is not self:
+            shown_by.leave_now_if_closing()
         if self.canvas.surface is None:
             self.canvas.attach(self)
         elif self.canvas.surface is self:
@@ -154,7 +169,7 @@ class CanvasWidget(Widget, can_focus=True):
         if self.link.settings.layer == "above":
             if self._repaint_timer is not None:
                 self._repaint_timer.stop()
-            self._repaint_timer = self.set_timer(RESIZE_QUIET_S, self.screen.refresh)
+            self._repaint_timer = self.set_timer(REPAINT_AFTER_S, self.screen.refresh)
 
     # -- mouse -------------------------------------------------------------------
 

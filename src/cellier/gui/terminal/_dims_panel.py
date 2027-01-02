@@ -27,6 +27,7 @@ from cellier.gui.terminal._row import (
     NumberRow,
     discard,
     format_number,
+    label_width,
 )
 from cellier.gui.terminal._slider import SliderRow
 
@@ -117,8 +118,13 @@ class TerminalDimsControl:
         self._sliders: dict[int, SliderRow] = {}
         self._thickness: dict[int, NumberRow] = {}
         self._rows: dict[int, Horizontal] = {}
+        labels = {axis: axis_labels.get(axis, str(axis)) for axis in self._axis_values}
+        # As wide as the longest name, and not as in a dock: below a picture in
+        # half a window the sliders need the room.
+        longest = max(map(len, labels.values()), default=0) + 2
+        self._label_width = min(longest, label_width(*labels.values()))
         for axis, spec in self._axis_values.items():
-            label = axis_labels.get(axis, str(axis))
+            label = labels[axis]
             self._sliders[axis] = self._make_slider(axis, spec, label, start.get(axis))
             parts = [self._sliders[axis]]
             if axis in boxed:
@@ -177,6 +183,7 @@ class TerminalDimsControl:
             "on_begin": self._editor.begin_drag,
             "on_end": self._end_drag,
             "wheel": True,
+            "width": self._label_width,
         }
 
         def on_change(_value: float, axis: int = axis) -> None:

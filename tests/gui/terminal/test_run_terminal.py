@@ -115,6 +115,31 @@ def test_a_viewer_opens_moves_and_closes(start, options):
     assert not terminal.broken
 
 
+def test_the_mouse_lands_on_the_cell_under_it(start):
+    """Ghostty's window of 32 rows, whose size includes an edge of 32 pixels."""
+    terminal = start(rows=32, columns=157, cell=(16, 34), edge=(0, 32))
+    _opened(terminal)
+
+    def click(row: float, column: float) -> None:
+        terminal.mouse(0, column, row)
+        terminal.mouse(0, column, row, press=False)
+
+    # Near the top and the bottom of the slider's row.
+    _next(terminal, lambda: click(terminal.rows - 3 + 0.1, 40))
+    _next(terminal, lambda: click(terminal.rows - 3 + 0.9, 90))
+
+    def larger_font() -> None:
+        terminal.cell, terminal.edge = (20, 40), (0, 39)
+        terminal.resize(28, 125)
+
+    _next(terminal, larger_font)
+    time.sleep(0.5)
+    _next(terminal, lambda: click(terminal.rows - 3 + 0.1, 60))
+    terminal.type("q")
+    _, printed = _ended(terminal)
+    assert 10 < float(re.search(r"CLOSED z=([\d.]+)", printed)[1]) < 20
+
+
 @pytest.mark.parametrize("how", ["key", "signal"])
 def test_ctrl_c_closes_and_interrupts(start, how):
     terminal = start()
@@ -156,6 +181,21 @@ def test_an_error_is_raised_after_the_terminal_is_back(start):
     printed = re.sub(r"\x1b\[[0-9;]*m", "", printed)
     last_line = printed.partition("EXIT")[0].strip().splitlines()[-1]
     assert last_line.startswith("TypeError: Cannot render 'object' as a center node")
+
+
+def test_the_last_answers_are_not_left_for_the_shell(start):
+    terminal = start()
+    _opened(terminal)
+    terminal.delay = 0.3
+    count = len(terminal.pictures)
+    terminal.type("d")
+    assert wait(lambda: len(terminal.pictures) > count)
+    terminal.type("q")
+    _ended(terminal)
+    time.sleep(0.5)
+    # The device echoes what nobody reads.
+    last = terminal.raw.rindex(b"\x1b[?1049l")
+    assert b";OK" not in terminal.raw[last:]
 
 
 def test_a_closed_viewer_can_be_shown_again(start):

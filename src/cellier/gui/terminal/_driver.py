@@ -18,7 +18,7 @@ from textual.drivers._writer_thread import WriterThread
 from textual.drivers.linux_driver import LinuxDriver
 from textual.geometry import Size
 
-from cellier.gui.terminal._kitty import AnswerFilter
+from cellier.gui.terminal._kitty import ASK_CELL, AnswerFilter
 
 if TYPE_CHECKING:
     from cellier.gui.terminal._link import TerminalLink
@@ -59,6 +59,8 @@ class TerminalDriver(LinuxDriver):
         self._writer_thread: WriterThread | None = None
         self._in_band_window_resize = self._mouse_pixels = False
         self._must_signal_resume = False
+        # The window for which the terminal has told the size of a cell.
+        self._window = self.link.window()
 
     @property
     def can_suspend(self) -> bool:
@@ -79,6 +81,9 @@ class TerminalDriver(LinuxDriver):
 
         No signal says so: that goes to the terminal's own process.
         """
+        if (window := self.link.window()) != self._window:
+            self._window = window
+            self.write(ASK_CELL)  # its font may have another size now
         size = Size(*self._get_terminal_size())
         if size != self._app.size:
             self._app.post_message(events.Resize(size, size))
@@ -127,7 +132,11 @@ class TerminalDriver(LinuxDriver):
             with suppress(RuntimeError):  # the loop is closed
                 self._loop.call_soon_threadsafe(self.link.on_answer, number, message)
 
-        answers = AnswerFilter(on_answer)
+        def on_cell(width: int, height: int) -> None:
+            with suppress(RuntimeError):
+                self._loop.call_soon_threadsafe(self._app.on_cell, width, height)
+
+        answers = AnswerFilter(on_answer, on_cell)
         parser = XTermParser(self._debug)
         decode = getincrementaldecoder("utf-8")("replace").decode
         while not self.exit_event.is_set():

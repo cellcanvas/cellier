@@ -33,7 +33,10 @@ _ANSWER = re.compile(r"\x1b_G([^;\x1b]*);([^\x1b]*)\x1b\\")
 # The start of an answer that the end of a read cut off.  A lone escape counts
 # too: Textual turns on a keyboard mode in which the Escape key arrives as a
 # longer sequence.
-_CUT_OFF = re.compile(r"\x1b(_(G[^\x1b]*\x1b?)?)?\Z")
+_CUT_OFF = re.compile(r"\x1b(_(G[^\x1b]*\x1b?)?|\[(6(;\d*){0,2})?)?\Z")
+#: Asks how many pixels a cell has, and the answer: height, then width.
+ASK_CELL = "\x1b[16t"
+CELL_ANSWER = re.compile(r"\x1b\[6;(\d+);(\d+)t")
 
 
 class Parts(NamedTuple):
@@ -152,10 +155,16 @@ class AnswerFilter:
     ----------
     on_answer : Callable[[int, str], None]
         Called with the picture's number and the message, in order.
+    on_cell : Callable[[int, int], None]
+        Called with the width and the height of a cell in pixels.
     """
 
-    def __init__(self, on_answer: Callable[[int, str], None]) -> None:
-        self._on_answer = on_answer
+    def __init__(
+        self,
+        on_answer: Callable[[int, str], None],
+        on_cell: Callable[[int, int], None],
+    ) -> None:
+        self._on_answer, self._on_cell = on_answer, on_cell
         #: The start of an answer whose rest has not arrived.
         self.held = ""
 
@@ -167,6 +176,9 @@ class AnswerFilter:
             if number is not None:
                 self._on_answer(number, message)
         text = _ANSWER.sub("", text)
+        for height, width in CELL_ANSWER.findall(text):
+            self._on_cell(int(width), int(height))
+        text = CELL_ANSWER.sub("", text)
         if cut_off := _CUT_OFF.search(text):
             text, self.held = text[: cut_off.start()], cut_off[0]
         return text

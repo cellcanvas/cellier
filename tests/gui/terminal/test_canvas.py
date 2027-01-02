@@ -29,6 +29,7 @@ def quick(monkeypatch):
     monkeypatch.setattr(_canvas, "ANSWER_TIMEOUT_S", 0.1)
     monkeypatch.setattr(_canvas, "ASK_AGAIN_S", 0.1)
     monkeypatch.setattr(_canvas, "REFUSED_S", (0.0, 0.05, 0.1))
+    monkeypatch.setattr(_canvas, "RESIZE_QUIET_S", 0.1)
 
 
 @pytest.fixture(autouse=True)
@@ -286,6 +287,60 @@ async def test_a_resize_sends_a_picture_of_the_new_size():
     assert shown.events[-1] == ("resize", 100, 50)
     await until(lambda: shown.canvas.traffic.shown == 2)
     assert shown.terminal.last.shape == (100, 200, 4)
+    shown.canvas.close()
+
+
+async def _resize_in_steps(shown: Shown, steps: int) -> None:
+    for step in range(1, steps + 1):
+        rows, columns = 24 + step, 80 + step
+        shown.link.size = lambda size=(rows, columns, 10, 20): size
+        shown.surface.at = Place(1, 1, 12 + step, 6)
+        shown.canvas.resized()
+        shown.change()
+        await asyncio.sleep(0.03)
+
+
+async def test_above_the_text_no_picture_is_sent_while_the_window_is_resized():
+    """One would stop VS Code's terminal for good."""
+    shown = Shown(VSCODE).attach()
+    shown.state = "settled"
+    await until(lambda: shown.canvas.traffic.shown and shown.is_exact())
+    sent = len(shown.terminal.received)
+    await _resize_in_steps(shown, 8)
+    assert len(shown.terminal.received) == sent
+    await until(lambda: len(shown.terminal.received) > sent)
+    assert shown.terminal.received[sent][1].shape[:2] == (120, 200)
+    await until(shown.is_exact)
+    shown.canvas.close()
+
+
+async def test_above_the_text_a_picture_encoded_during_a_resize_is_dropped():
+    shown = Shown(VSCODE).attach()
+    shown.state = "settled"
+    await until(lambda: shown.canvas.traffic.shown and shown.is_exact())
+    sent = len(shown.terminal.received)
+
+    def draw() -> None:
+        # Nothing tells the canvas; it looks for itself before it writes.
+        shown.link.size = lambda: (30, 80, 10, 20)
+        shown._draw()
+
+    shown.value, drawn = 1, shown.drawn
+    shown.canvas.request_draw(draw)
+    await until(lambda: shown.drawn > drawn)
+    await asyncio.sleep(0.05)
+    assert len(shown.terminal.received) == sent
+    await until(lambda: len(shown.terminal.received) > sent)
+    await until(shown.is_exact)
+    shown.canvas.close()
+
+
+async def test_under_the_text_pictures_follow_a_resize():
+    shown = Shown().attach()
+    await until(lambda: shown.canvas.traffic.shown == 1)
+    sent = len(shown.terminal.received)
+    await _resize_in_steps(shown, 4)
+    assert len(shown.terminal.received) >= sent + 3
     shown.canvas.close()
 
 

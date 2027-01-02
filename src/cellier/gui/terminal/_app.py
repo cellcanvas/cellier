@@ -19,6 +19,7 @@ from cellier.gui.terminal._canvas_widget import CanvasWidget, skip_holes
 from cellier.gui.terminal._choices import LIST_LAYER
 from cellier.gui.terminal._dims_panel import TOGGLE_CLASS
 from cellier.gui.terminal._driver import TerminalDriver
+from cellier.gui.terminal._loop import viewer_loop
 from cellier.gui.terminal._row import ButtonRow
 from cellier.gui.terminal._theme import THEME_NAME, terminal_theme
 
@@ -36,6 +37,8 @@ LOOK_S = 0.25
 PAUSE_S = 5.0
 #: How often to ask tmux whether another terminal shows its session.
 CLIENTS_S = 2.0
+#: How long closing waits for the terminal's answers to the last pictures.
+LAST_ANSWERS_S = 1.0
 #: Narrower than this, the side docks start hidden.
 NARROW_COLUMNS = 80
 #: The docks that ``p`` shows and hides.
@@ -108,6 +111,7 @@ class ViewerApp(App):
         self.started = asyncio.Event()
         self._build, self._close, self._fit = build, close, fit
         self._looked_at = time.monotonic()
+        self._leaving_since: float | None = None
         self._task_factory: Any = None
         # Guessed from TERM, COLORTERM and NO_COLOR, which may be those of
         # another terminal and which ssh mostly does not pass on.
@@ -133,7 +137,24 @@ class ViewerApp(App):
 
     def close_app(self) -> None:
         """End the app; the terminal is put back a moment later."""
-        self.exit()
+        if self._leaving_since is None:
+            self._leaving_since = time.monotonic()
+            self._leave()
+
+    @property
+    def is_leaving(self) -> bool:
+        """Whether `close_app` was called."""
+        return self._leaving_since is not None
+
+    def _leave(self) -> None:
+        canvases = [w.canvas for w in self.canvas_widgets if w.canvas.surface is w]
+        # All of them, and not only the first with answers due.
+        due = [canvas.finish() for canvas in canvases]
+        waited = time.monotonic() - self._leaving_since
+        if any(due) and not self.link.lost and waited < LAST_ANSWERS_S:
+            viewer_loop().call_later(0.01, self._leave)
+        else:
+            self.exit()
 
     def on_lost(self) -> None:
         """The terminal is gone."""
@@ -231,6 +252,13 @@ class ViewerApp(App):
         if isinstance(self._driver, TerminalDriver) and self.is_running:
             self._driver.check_size()
 
+    def on_cell(self, width: int, height: int) -> None:
+        """The terminal told the size of its cells."""
+        if (width, height) != self.link.cell:
+            self.link.cell = width, height
+            for widget in self.canvas_widgets:
+                widget.on_resize()
+
     def resume(self) -> None:
         """The process was stopped and goes on: the terminal may be changed."""
         if isinstance(self._driver, TerminalDriver) and self.is_running:
@@ -248,9 +276,10 @@ class ViewerApp(App):
         self._looked_at = now
         waiting = any(w.canvas.traffic.waiting for w in self.canvas_widgets)
         text = "waiting for the terminal" if waiting else HINTS
-        status = self.query_one("#status", Static)
-        if status.content != text:
-            status.update(text)
+        # None while the app closes: its widgets go before its timers.
+        for status in self.query("#status").results(Static):
+            if status.content != text:
+                status.update(text)
 
     async def _watch_clients(self) -> None:
         """Tmux keeps the text, but pictures live in the terminal: tell a new one."""

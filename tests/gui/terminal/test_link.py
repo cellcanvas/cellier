@@ -160,6 +160,25 @@ def test_without_a_size_in_pixels_the_cell_it_told_counts(terminal_of):
     link.close()
 
 
+@pytest.mark.parametrize(
+    ("window", "cell"),
+    [
+        # Ghostty counts an edge too narrow for a row: this looks like 35.
+        ((32, 157, 157 * 16, 32 * 34 + 32), (16, 34)),
+        ((32, 157, 157 * 16, 32 * 34), (16, 34)),
+        # A font of another size, which it has not told yet.
+        ((28, 125, 125 * 20, 28 * 40 + 10), (20, 40)),
+        ((60, 200, 200 * 8, 60 * 17), (8, 17)),
+    ],
+)
+def test_the_cell_it_told_counts_while_it_can_be(terminal_of, window, cell):
+    terminal = terminal_of()
+    link = TerminalLink(terminal.device)
+    terminal.set_size(*window)
+    assert link.size() == (*window[:2], *cell)
+    link.close()
+
+
 def test_a_terminal_without_pictures_is_refused(terminal_of):
     with pytest.raises(RuntimeError, match=r"ghostty 1\.4\.0.*shows no pictures"):
         TerminalLink(terminal_of(pictures=False).device)
@@ -204,14 +223,24 @@ def test_answers_are_taken_out_of_the_input_wherever_it_is_cut():
     text = "ab\x1b_Gi=7;OK\x1b\\c\x1b[A\x1b_Gi=12,p=1;ENOENT: gone\x1b\\d"
     for cut in range(len(text) + 1):
         got = []
-        answers = AnswerFilter(lambda *answer, got=got: got.append(answer))
+        answers = AnswerFilter(lambda *answer, got=got: got.append(answer), print)
         rest = answers.feed(text[:cut]) + answers.feed(text[cut:])
         assert rest + answers.release() == "abc\x1b[Ad"
         assert got == [(7, "OK"), (12, "ENOENT: gone")]
 
 
+def test_the_size_of_a_cell_is_taken_out_wherever_it_is_cut():
+    text = "ab\x1b[6;34;16tc\x1b[6~\x1b[6;5~d"  # two keys among it
+    for cut in range(len(text) + 1):
+        got = []
+        answers = AnswerFilter(print, lambda *cell, got=got: got.append(cell))
+        rest = answers.feed(text[:cut]) + answers.feed(text[cut:])
+        assert rest + answers.release() == "abc\x1b[6~\x1b[6;5~d"
+        assert got == [(16, 34)]
+
+
 def test_a_lone_escape_is_kept_until_it_is_released():
-    answers = AnswerFilter(lambda *_: None)
+    answers = AnswerFilter(print, print)
     assert answers.feed("\x1b") == ""
     assert answers.release() == "\x1b"
     assert answers.feed("[A") == "[A"

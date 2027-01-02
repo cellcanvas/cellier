@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from uuid import uuid4
 
 import pytest
 from textual.containers import Vertical
@@ -126,8 +127,6 @@ async def test_a_disabled_row_does_nothing():
 
 
 async def test_dims_rows_follow_what_is_displayed():
-    from uuid import uuid4
-
     values = {
         0: DiscreteAxisValues(values=(0.0, 1.0, 4.0), labels=("red", "green", "blue")),
         1: ContinuousAxisValues(min=0, max=9, step_size=0.5),
@@ -272,3 +271,86 @@ async def test_a_message_above_the_picture_is_left_out_of_it():
         assert 0 < left < right <= 1
         assert 0 < top < bottom <= 1
     canvas.close()
+
+
+async def test_a_look_while_the_app_closes_does_nothing():
+    """A timer may fire once the widgets are gone."""
+    async with running(Vertical) as (app, _pilot):
+        await app.query_one("#bar").remove()
+        app._look()
+        assert app.error is None
+
+
+def _dims(labels: list[str], at: float) -> TerminalDimsControl:
+    axes = range(len(labels))
+    return TerminalDimsControl(
+        uuid4(),
+        {axis: ContinuousAxisValues(min=-0.5, max=39.5) for axis in axes},
+        dict(enumerate(labels)),
+        initial_slice_indices=dict.fromkeys(axes, at),
+    )
+
+
+def _line(row) -> str:
+    return "".join(part.text for part in row.render_line(0))
+
+
+@pytest.mark.parametrize(
+    ("labels", "columns", "start", "track"),
+    [
+        (["z"], 40, 3, 11),  # a picture beside an open dock
+        (["t", "z"], 40, 3, 11),
+        (["channel", "z"], 40, 9, 5),
+        (["z"], 80, 3, 51),
+    ],
+)
+async def test_dims_sliders_start_after_the_longest_label(
+    labels, columns, start, track
+):
+    dims = _dims(labels, at=-0.5)
+    async with running(lambda: dims.widget, size=(columns, 12)):
+        for label, row in zip(labels, dims._sliders.values(), strict=True):
+            line = _line(row)
+            assert line[1 : 1 + len(label)] == label
+            assert line.index("\u25cf") == start
+            assert row._track() == track
+
+
+@pytest.mark.parametrize("columns", range(24, 60))
+async def test_a_number_of_a_slider_is_never_cut(columns):
+    """-0.50 read as -0 in a narrow pane."""
+    dims = _dims(["z"], at=-0.5)
+    async with running(lambda: dims.widget, size=(columns, 12)):
+        (row,) = dims._sliders.values()
+        told = _line(row)[row.label_width + row._track() :].strip()
+        if row.size.width - row.label_width > len("-0.5"):
+            assert told in ("-0.50", "-0.5")
+
+
+async def test_a_slider_without_a_track_takes_keys_and_no_mouse():
+    got = []
+    row = SliderRow("z", 5.0, 0.0, 10.0, got.append, step=1.0, width=3)
+    row.styles.width = 8
+    async with running(lambda: Vertical(row)) as (_app, pilot):
+        assert row._track() == 0
+        await pilot.click(row, offset=(4, 0))
+        assert got == []
+        row.focus()
+        await pilot.press("right")
+        assert got == [6.0]
+
+
+async def test_a_canvas_goes_to_another_viewer_while_the_first_one_closes():
+    """Shown again right after closing, in code that runs on the loop."""
+    first, second = (CanvasWidget(TextualTerminalRenderCanvas()) for _ in range(2))
+    second.canvas = first.canvas
+    async with running(lambda: first) as (old, pilot):
+        await pilot.pause()
+        assert first.canvas.surface is first
+        old._leaving_since = 0.0  # it waits for the last answers
+        first.leave()
+        assert first.canvas.surface is first
+        async with running(lambda: second) as (_app, other):
+            await other.pause()
+            assert first.canvas.surface is second
+    first.canvas.close()
