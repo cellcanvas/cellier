@@ -69,6 +69,9 @@ pyqt = ["PyQt6"]
 # notebook host applications (jupyter, marimo) are not declared here -- the user
 # installs whichever host they run in.
 anywidget = ["anywidget", "simplejpeg", "sidecar"]
+# terminal front-end, in terminals that show pictures (macOS and Linux only).
+# Textual is pinned to one minor version: the driver uses private parts of it.
+terminal = ["textual>=8.2,<8.3", "pillow"]
 # spatial graph support: geff file reading and the "roi" slice strategy.
 # Both are lazily imported; the default "mask" slice path needs neither.
 graph = ["geff", "spatial-graph"]
@@ -104,7 +107,9 @@ examples = [
 ]
 
 # get all dependencies for development
-dev-all = ["cellier[dev,test,pyside,examples,logging,remote,anywidget,graph]"]
+dev-all = [
+    "cellier[dev,test,pyside,examples,logging,remote,anywidget,graph,terminal]",
+]
 
 [project.urls]
 homepage = "https://github.com/cellcanvas/cellier"

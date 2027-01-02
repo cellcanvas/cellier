@@ -167,11 +167,12 @@ class Viewer(ControlsRegistryMixin, RenderSettingsMixin):
     render_config : RenderManagerConfig or None
         Render pipeline configuration passed through to the controller.
         Uses controller defaults when ``None``.
-    gui : "qt", "anywidget", or "offscreen"
+    gui : "qt", "anywidget", "terminal", or "offscreen"
         Which GUI toolkit the canvas should target. ``"qt"`` (default) renders
         into a Qt widget; ``"anywidget"`` renders into a notebook canvas for
-        Jupyter / marimo; ``"offscreen"`` renders with no window at all, for
-        headless capture via `screenshot`. Fixed at construction.
+        Jupyter / marimo; ``"terminal"`` renders into a terminal that shows
+        pictures; ``"offscreen"`` renders with no window at all, for headless
+        capture via `screenshot`. Fixed at construction.
         ``"offscreen"`` viewers have no embeddable widget, so the layout
         builders (``build_canvas_widget``, ``run_qt``, ``show_qt``,
         ``show_notebook``) reject them.
@@ -232,8 +233,8 @@ class Viewer(ControlsRegistryMixin, RenderSettingsMixin):
     def gui(self) -> str:
         """The GUI toolkit this viewer renders into.
 
-        ``"qt"``, ``"anywidget"`` or ``"offscreen"`` (no window: for
-        scripted screenshots and tests).
+        ``"qt"``, ``"anywidget"``, ``"terminal"`` or ``"offscreen"`` (no
+        window: for scripted screenshots and tests).
         """
         return self._controller._gui
 
@@ -1104,7 +1105,7 @@ class Viewer(ControlsRegistryMixin, RenderSettingsMixin):
         ----------
         path : str or Path
             Path to a JSON file written by `to_file`.
-        gui : {"qt", "anywidget", "offscreen"}
+        gui : {"qt", "anywidget", "terminal", "offscreen"}
             Toolkit to build the canvases with; the file does not record
             one.  The canvases are built during this call, so ``"qt"`` (the
             default) needs a ``QApplication`` first.

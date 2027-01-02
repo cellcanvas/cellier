@@ -281,11 +281,12 @@ class OrthoViewer(ControlsRegistryMixin, RenderSettingsMixin):
         later.
     render_config : RenderManagerConfig or None
         Render pipeline configuration passed through to the controller.
-    gui : "qt", "anywidget", or "offscreen"
+    gui : "qt", "anywidget", "terminal", or "offscreen"
         Which GUI toolkit the canvases should target. ``"qt"`` (default)
         renders into Qt widgets; ``"anywidget"`` renders into notebook canvases
-        for Jupyter / marimo; ``"offscreen"`` renders with no window at all,
-        for headless capture via `screenshot`. Fixed at construction.
+        for Jupyter / marimo; ``"terminal"`` renders into a terminal that shows
+        pictures; ``"offscreen"`` renders with no window at all, for headless
+        capture via `screenshot`. Fixed at construction.
         ``"offscreen"`` orthoviewers have no embeddable widgets, so the grid
         builders reject them.
     draw_status_overlay : bool
@@ -427,8 +428,8 @@ class OrthoViewer(ControlsRegistryMixin, RenderSettingsMixin):
     def gui(self) -> str:
         """The GUI toolkit this viewer renders into.
 
-        ``"qt"``, ``"anywidget"`` or ``"offscreen"`` (no window: for
-        scripted screenshots and tests).
+        ``"qt"``, ``"anywidget"``, ``"terminal"`` or ``"offscreen"`` (no
+        window: for scripted screenshots and tests).
         """
         return self._controller._gui
 
@@ -947,7 +948,7 @@ class OrthoViewer(ControlsRegistryMixin, RenderSettingsMixin):
             mode the viewer was saved in.
         render_config : RenderManagerConfig or None
             Override the serialized render pipeline configuration.
-        gui : {"qt", "anywidget", "offscreen"}
+        gui : {"qt", "anywidget", "terminal", "offscreen"}
             Toolkit to build the canvases with; the file does not record
             one.  The canvases are built during this call, so ``"qt"`` (the
             default) needs a ``QApplication`` first.

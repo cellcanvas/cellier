@@ -1323,10 +1323,11 @@ class CellierController:
         Render manager settings.  None uses the defaults.  The object is
         shared with ``model.render_config``, so later changes to it are
         saved with the model.
-    gui : {"qt", "anywidget", "offscreen"}
+    gui : {"qt", "anywidget", "terminal", "offscreen"}
         Toolkit for the render canvases: ``"qt"`` widgets (needs a
-        ``QApplication``), ``"anywidget"`` for notebooks, or
-        ``"offscreen"`` for headless rendering.  Default ``"qt"``.
+        ``QApplication``), ``"anywidget"`` for notebooks, ``"terminal"``
+        for terminals that show pictures, or ``"offscreen"`` for headless
+        rendering.  Default ``"qt"``.
     """
 
     def __init__(
@@ -1335,10 +1336,8 @@ class CellierController:
         render_config: RenderManagerConfig | None = None,
         gui: GuiName = "qt",
     ) -> None:
-        # gui selects the render canvas toolkit ("qt", "anywidget" or
-        # "offscreen"); threaded
-        # to CanvasView via add_canvas.  widget_parent is Qt-only and ignored
-        # for the anywidget gui (notebook canvases have no Qt parent).
+        # gui selects the render canvas toolkit; threaded to CanvasView via
+        # add_canvas.  widget_parent is Qt-only and ignored for the others.
         self._gui = gui
         self._widget_parent = widget_parent
         # Before the first visual or canvas makes the GPU device.
@@ -1774,7 +1773,7 @@ class CellierController:
             Qt parent for canvas widgets. Defaults to None.
         render_config : RenderManagerConfig or None
             Render pipeline configuration. Defaults to None (uses defaults).
-        gui : {"qt", "anywidget", "offscreen"}
+        gui : {"qt", "anywidget", "terminal", "offscreen"}
             Toolkit for the restored canvases.  ``"qt"`` (the default) needs
             a ``QApplication``.
 
@@ -1835,7 +1834,7 @@ class CellierController:
             Qt parent for canvas widgets.
         render_config : RenderManagerConfig or None
             Render pipeline configuration.
-        gui : {"qt", "anywidget", "offscreen"}
+        gui : {"qt", "anywidget", "terminal", "offscreen"}
             Toolkit for the restored canvases.  Default ``"qt"``.
 
         Returns

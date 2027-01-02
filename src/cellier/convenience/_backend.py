@@ -300,6 +300,11 @@ def backend_for(
                 f"gui='offscreen' has {lacks}. Offscreen viewers are for "
                 "headless capture: call viewer.screenshot() directly."
             ) from None
+        if gui == "terminal":
+            raise ValueError(
+                "gui='terminal' has a canvas but no controls or windows yet. Put "
+                "viewer.controller's canvas on a terminal yourself."
+            ) from None
         raise ValueError(
             f"Unknown {what} {gui!r}. Expected one of {sorted(_BACKENDS)}."
         ) from None
