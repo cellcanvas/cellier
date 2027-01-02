@@ -41,9 +41,14 @@ and ``pick_pack_voxel`` in the encode, at the plane, MIP and iso sites);
 reverting only those edits in the current source reproduced every previous
 digest first.  The recorded ``bindings_code`` predates the two pick rows of
 ``u_vol_params``, so the hashed text declares a struct without them; the
-hash is of the text alone and is not compiled.  Only those nine digests
-changed (``iso_linear`` and ``slice_nearest`` record no entries), and the
-shader text is otherwise the text of ``7e1b683f``.
+hash is of the text alone and is not compiled.  The digests of ``iso_nearest``,
+``smooth_iso_linear``, ``mip_linear`` and ``attenuated_mip_linear`` were
+replaced by hand once more, on 2027-01-02, when the iso and MIP picks began to
+check that the voxel they name can hold the value the ray read
+(``pick_voxel``); the source before that edit reproduced every digest first.
+Only
+those nine digests changed (``iso_linear`` and ``slice_nearest`` record no
+entries), and the shader text is otherwise the text of ``7e1b683f``.
 """
 
 from __future__ import annotations

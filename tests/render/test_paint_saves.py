@@ -184,7 +184,7 @@ class Session:
 
 
 @pytest.fixture
-def session(tmp_path):
+async def session(tmp_path):
     made = []
 
     def make(**options) -> Session:
@@ -195,6 +195,9 @@ def session(tmp_path):
     for one in made:
         one.disk.may_read.set()
         one.disk.may_write.set()
+        # A read that finishes while it is cancelled calls back into the event
+        # loop, which may be closed by then, so let them all finish first.
+        await drain_loading(one.controller)
         one.controller.close()
 
 

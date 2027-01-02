@@ -224,6 +224,50 @@ fn sample_atlas(
     return textureSample(t_cache, s_cache, cache_coord).r;
 }
 
+$$ if write_pick and render_mode != 'plane'
+// The voxel a pick names, as an index of the drawn level.
+//
+// ``u`` is the picked point in that level's voxels and ``first`` the voxel it
+// is in by arithmetic.  Within rounding of a face the texture can read the
+// voxel on the other side.  So if the value of ``first`` is not in
+// [low, high], the values the ray can have read there, take the voxel across a
+// face (or an edge, or a corner) the point touches whose value is, or comes
+// closest.  The brick's border holds the voxels past its own.
+fn pick_voxel(
+    u:              vec3<f32>,
+    first:          vec3<f32>,
+    low:            f32,
+    high:           f32,
+    lut_entry:      vec4<u32>,
+    lod_scale:      vec3<f32>,
+    brick_corner_k: vec3<f32>,
+) -> vec3<f32> {
+    let offset      = get_level_offset(i32(lut_entry.w));
+    let first_value = sample_atlas(
+        lod_scale * first + offset, lut_entry, lod_scale, brick_corner_k);
+    var miss        = max(low - first_value, first_value - high);
+    let from_centre = u - first;
+    let touches     = abs(from_centre) > vec3<f32>(0.45);
+    if (miss <= 0.0 || !any(touches)) { return first; }
+
+    let across = select(vec3<f32>(-1.0), vec3<f32>(1.0), from_centre >= vec3<f32>(0.0));
+    var found  = first;
+    for (var i = 1u; i < 8u; i++) {
+        let moves = (vec3<u32>(i) & vec3<u32>(1u, 2u, 4u)) != vec3<u32>(0u);
+        if (any(moves & !touches)) { continue; }
+        let other      = first + select(vec3<f32>(0.0), across, moves);
+        let value      = sample_atlas(
+            lod_scale * other + offset, lut_entry, lod_scale, brick_corner_k);
+        let other_miss = max(max(low - value, value - high), 0.0);
+        if (other_miss < miss) {
+            miss  = other_miss;
+            found = other;
+        }
+    }
+    return found;
+}
+$$ endif
+
 // ── Brick setup ───────────────────────────────────────────────────────────
 
 struct BrickInfo {
@@ -778,11 +822,13 @@ fn fs_main(varyings: Varyings) -> FragmentOutput {
     var lod_debug_found = false;
 
     $$ if render_mode == 'mip' or render_mode == 'attenuated_mip'
-    // The level of the brick that holds ``max_pos``, for the pick coordinate:
-    // the voxel it is in is a voxel of that level.  Written only when the
-    // maximum changes.
+    // The value read at ``max_pos`` (not attenuated) and the brick it was read
+    // from, for the pick coordinate: the voxel it is in is a voxel of that
+    // brick's level.  Written only when the maximum changes.
+    var max_value   = 0.0;
     var max_lod     = vec3<f32>(1.0);
-    var max_level_w = 1u;
+    var max_lut     = vec4<u32>(0u, 0u, 0u, 1u);
+    var max_corner  = vec3<f32>(0.0);
 
     // ── DDA state for MIP brick traversal ─────────────────────────────────
     // Brick sizes are uniform in normalized space (the voxel→norm transform
@@ -931,8 +977,10 @@ fn fs_main(varyings: Varyings) -> FragmentOutput {
             if (density > max_density) {
                 max_density = density;
                 max_pos     = pos;
+                max_value   = density;
                 max_lod     = brick.lod_scale;
-                max_level_w = brick.lut_entry.w;
+                max_lut     = brick.lut_entry;
+                max_corner  = brick.brick_corner_k;
             }
             $$ elif render_mode == 'attenuated_mip'
             // Accumulate normalized brightness as a depth proxy.
@@ -949,8 +997,10 @@ fn fs_main(varyings: Varyings) -> FragmentOutput {
             if (attenuated > max_density) {
                 max_density = attenuated;
                 max_pos     = pos;
+                max_value   = density;
                 max_lod     = brick.lod_scale;
-                max_level_w = brick.lut_entry.w;
+                max_lut     = brick.lut_entry;
+                max_corner  = brick.brick_corner_k;
             }
             $$ else
             // ISO: detect threshold crossing.
@@ -1025,8 +1075,11 @@ fn fs_main(varyings: Varyings) -> FragmentOutput {
     // most to its centre); the decoded step centre is then within a step of
     // the point, inside that voxel.  Only the pick coordinate changes.
     let mip_p        = norm_to_voxel(max_pos, norm_size, dataset_size);
-    let mip_offset   = get_level_offset(i32(max_level_w));
-    let mip_index    = floor((mip_p - mip_offset) / max_lod + vec3<f32>(0.5));
+    let mip_offset   = get_level_offset(i32(max_lut.w));
+    let mip_u        = (mip_p - mip_offset) / max_lod;
+    let mip_index    = pick_voxel(mip_u, floor(mip_u + vec3<f32>(0.5)),
+                                  max_value, max_value,
+                                  max_lut, max_lod, max_corner);
     let mip_centre   = max_lod * mip_index + mip_offset;
     let mip_room     = 0.5 * max_lod
                      - min(pick_step_voxels(), 0.5 * max_lod);
@@ -1232,7 +1285,11 @@ fn fs_main(varyings: Varyings) -> FragmentOutput {
         vec3<f32>(0.0),
         on_cut_face || length(gradient) < 1e-6
     );
-    let pick_index   = floor((pick_p - pick_offset) / pick_lod + vec3<f32>(0.5) + pick_lean);
+    let pick_u       = (pick_p - pick_offset) / pick_lod;
+    let pick_corner  = select(surface_brick_corner_k, prev_brick_corner_k, pick_in_prev);
+    let pick_index   = pick_voxel(pick_u, floor(pick_u + vec3<f32>(0.5) + pick_lean),
+                                  iso_threshold, 1e38,
+                                  pick_lut, pick_lod, pick_corner);
     let pick_centre  = pick_lod * pick_index + pick_offset;
     let pick_room    = 0.5 * pick_lod
                      - min(pick_step_voxels(), 0.5 * pick_lod);
