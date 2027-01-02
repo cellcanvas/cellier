@@ -124,13 +124,18 @@ async def test_a_resize_is_planned_once_and_is_no_camera_motion(noise):
     heard = []
     for event in (CameraChangedEvent, CameraInteractionEvent):
         shown.controller._outgoing_events.subscribe(event, heard.append)
+    # Moved by hand: a slow draw would outlast the settle time of a real clock.
+    now = 0.0
+    shown.controller._resize_driver._clock = lambda: now
 
     for width in (40, 60, 80):
         shown.resize((width, 40))
         shown.draw()
-        await asyncio.sleep(SETTLE_S / 5)
+        now += 0.6 * SETTLE_S  # two of these outlast it, so each resize must restart it
+        await asyncio.sleep(1.2 * SETTLE_S)  # the timer wakes and reads the clock
     assert not shown.plans
 
+    now += SETTLE_S
     await drain_loading(shown.controller)
     assert shown.plans == [shown.scene.id]
     assert not heard
