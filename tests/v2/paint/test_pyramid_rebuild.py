@@ -1,38 +1,28 @@
-"""Unit tests for MultiscalePaintController._rebuild_pyramid.
-
-Tests construct a minimal controller stub (no Qt, no CellierController) by
-bypassing ``__init__`` and wiring only the attributes used by
-``_rebuild_pyramid``.  All tensorstore I/O hits a temporary on-disk zarr.
-"""
+"""The coarser levels over painted bricks are recomputed with the paint."""
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
-from uuid import uuid4
 
 import numpy as np
+import pytest
 import tensorstore as ts
 
-from cellier.paint import MultiscalePaintController, TensorStoreWriteBuffer
-from cellier.paint._write_layer import WriteLayer
+from cellier.paint import TensorStoreWriteBuffer, WriteLayer
+from cellier.paint._pyramid import rebuild_pyramid
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
-
-def _open_zarr(path: Path, shape: tuple[int, int], chunk: int) -> ts.TensorStore:
+def _open_zarr(path: Path, shape: tuple[int, ...], chunk: int) -> ts.TensorStore:
     return ts.open(
         {
             "driver": "zarr",
             "kvstore": {"driver": "file", "path": str(path)},
             "metadata": {
                 "shape": list(shape),
-                "chunks": [chunk, chunk],
+                "chunks": [chunk] * len(shape),
                 "dtype": "<f4",
             },
             "create": True,
@@ -40,59 +30,39 @@ def _open_zarr(path: Path, shape: tuple[int, int], chunk: int) -> ts.TensorStore
     ).result()
 
 
-def _make_controller(
-    tmp_path: Path,
-    level_shapes: list[tuple[int, int]],
-    level_scales: list[float],
-    block_size: int = 8,
-    displayed_axes: tuple[int, int] = (0, 1),
-) -> MultiscalePaintController:
-    """Build a MultiscalePaintController stub with real tensorstore handles.
+class _Pyramid:
+    """A zero-filled pyramid, painted into through one transaction."""
 
-    Bypasses ``__init__`` to avoid needing Qt or CellierController.
-    """
-    stores = []
-    for i, shape in enumerate(level_shapes):
-        store_path = tmp_path / f"s{i}.zarr"
-        stores.append(_open_zarr(store_path, shape, block_size))
+    def __init__(self, tmp_path, level_shapes, level_scales, block_size=8) -> None:
+        self.stores = [
+            _open_zarr(tmp_path / f"s{i}.zarr", shape, block_size)
+            for i, shape in enumerate(level_shapes)
+        ]
+        self.scales = [np.broadcast_to(s, len(level_shapes[0])) for s in level_scales]
+        self.layer = WriteLayer(data_store_id=None, block_size=block_size)
+        self.buffer = TensorStoreWriteBuffer(self.stores[0])
 
-    data_store = SimpleNamespace(
-        id=uuid4(),
-        n_levels=len(level_shapes),
-        level_shapes=[list(s) for s in level_shapes],
-        # The pyramid rebuild reads the per-level scale directly, rather
-        # than the diagonal of a transform built from it.
-        level_scales=[(float(s), float(s)) for s in level_scales],
-        _ts_stores=stores,
-    )
+    def paint(self, *ranges: tuple[int, int], value: float = 1.0) -> None:
+        """Paint a box of level 0, given one range per axis."""
+        grids = np.meshgrid(*(np.arange(*r) for r in ranges), indexing="ij")
+        voxels = np.stack([g.ravel() for g in grids], axis=1)
+        self.buffer.stage(voxels, np.full(len(voxels), value, np.float32))
+        for key in self.layer.voxels_to_brick_keys(voxels):
+            self.layer.mark_dirty(key)
 
-    ctrl = object.__new__(MultiscalePaintController)
-    ctrl._data_store = data_store
-    ctrl._displayed_axes = displayed_axes
-    ctrl._store_dtype = np.dtype(stores[0].dtype.numpy_dtype)
-    ctrl._write_layer = WriteLayer(data_store_id=data_store.id, block_size=block_size)
-    ctrl._write_buffer = TensorStoreWriteBuffer(stores[0])
+    def save(self) -> dict[int, int]:
+        stats = rebuild_pyramid(
+            self.buffer.transaction,
+            self.stores,
+            self.scales,
+            {key.grid_coords for key in self.layer.dirty_keys()},
+            self.layer.block_size,
+        )
+        self.buffer.commit()
+        return stats
 
-    return ctrl
-
-
-def _stage_block(
-    ctrl: MultiscalePaintController,
-    y0: int,
-    y1: int,
-    x0: int,
-    x1: int,
-    value: float = 1.0,
-) -> None:
-    """Write a rectangular block into level-0 and mark dirty bricks."""
-    ys = np.arange(y0, y1, dtype=np.int64)
-    xs = np.arange(x0, x1, dtype=np.int64)
-    yy, xx = np.meshgrid(ys, xs, indexing="ij")
-    voxel_indices = np.stack([yy.ravel(), xx.ravel()], axis=1)
-    values = np.full(voxel_indices.shape[0], value, dtype=np.float32)
-    ctrl._write_buffer.stage(voxel_indices, values)
-    for key in ctrl._write_layer.voxels_to_brick_keys(voxel_indices):
-        ctrl._write_layer.mark_dirty(key)
+    def level(self, k: int) -> np.ndarray:
+        return self.stores[k].read().result()
 
 
 # ---------------------------------------------------------------------------
@@ -108,21 +78,14 @@ def test_rebuild_single_brick(tmp_path: Path) -> None:
     (r, c).  Only (2r, 2c) with r,c in 0-3 are in the painted region 0-7,
     so the top-left 4x4 of level-1 should be 1.0 and the rest 0.0.
     """
-    ctrl = _make_controller(
-        tmp_path,
-        level_shapes=[(16, 16), (8, 8)],
-        level_scales=[1.0, 2.0],
-        block_size=8,
-    )
-    _stage_block(ctrl, 0, 8, 0, 8, value=1.0)
+    pyramid = _Pyramid(tmp_path, [(16, 16), (8, 8)], [1.0, 2.0])
+    pyramid.paint((0, 8), (0, 8), value=1.0)
 
-    txn = ctrl._write_buffer.transaction
-    stats = ctrl._rebuild_pyramid(txn)
-    ctrl._write_buffer.commit()
+    stats = pyramid.save()
 
     assert stats == {1: 1}
 
-    result = ctrl._data_store._ts_stores[1][0:8, 0:8].read().result()
+    result = pyramid.level(1)[0:8, 0:8]
     # Top-left 4x4 of level-1 is 1.0 (decimated from painted region).
     np.testing.assert_array_equal(result[0:4, 0:4], np.ones((4, 4), dtype=np.float32))
     # Remaining rows/cols are still 0.
@@ -132,22 +95,15 @@ def test_rebuild_single_brick(tmp_path: Path) -> None:
 
 def test_rebuild_multiple_bricks(tmp_path: Path) -> None:
     """Three distinct level-0 bricks map to the correct level-1 bricks."""
-    ctrl = _make_controller(
-        tmp_path,
-        level_shapes=[(32, 32), (16, 16)],
-        level_scales=[1.0, 2.0],
-        block_size=8,
-    )
+    pyramid = _Pyramid(tmp_path, [(32, 32), (16, 16)], [1.0, 2.0])
     # Brick (0,0): rows 0-7, cols 0-7  → level-1 brick (0,0)
     # Brick (0,1): rows 0-7, cols 8-15 → level-1 brick (0,0) (same parent)
     # Brick (1,2): rows 8-15, cols 16-23 → level-1 brick (0,1)
-    _stage_block(ctrl, 0, 8, 0, 8, value=1.0)
-    _stage_block(ctrl, 0, 8, 8, 16, value=2.0)
-    _stage_block(ctrl, 8, 16, 16, 24, value=3.0)
+    pyramid.paint((0, 8), (0, 8), value=1.0)
+    pyramid.paint((0, 8), (8, 16), value=2.0)
+    pyramid.paint((8, 16), (16, 24), value=3.0)
 
-    txn = ctrl._write_buffer.transaction
-    stats = ctrl._rebuild_pyramid(txn)
-    ctrl._write_buffer.commit()
+    stats = pyramid.save()
 
     # Two distinct level-1 bricks should have been rebuilt.
     assert stats[1] == 2
@@ -158,82 +114,71 @@ def test_rebuild_multiple_bricks(tmp_path: Path) -> None:
     # sample of each stride window the cols 8-15 in level-1 brick (0,0)
     # correspond to level-0 col 16 — but that's out of brick (0,0).
     # The important check: no exception raised and stats are correct.
-    result_00 = ctrl._data_store._ts_stores[1][0:8, 0:8].read().result()
+    result_00 = pyramid.level(1)[0:8, 0:8]
     assert result_00.shape == (8, 8)
 
-    result_01 = ctrl._data_store._ts_stores[1][0:8, 8:16].read().result()
+    result_01 = pyramid.level(1)[0:8, 8:16]
     assert result_01.shape == (8, 8)
 
 
 def test_rebuild_boundary_brick(tmp_path: Path) -> None:
     """A brick at the array edge clips correctly and does not raise."""
-    ctrl = _make_controller(
-        tmp_path,
-        level_shapes=[(16, 16), (8, 8)],
-        level_scales=[1.0, 2.0],
-        block_size=8,
-    )
+    pyramid = _Pyramid(tmp_path, [(16, 16), (8, 8)], [1.0, 2.0])
     # Paint the bottom-right brick (1,1): rows 8-15, cols 8-15.
-    _stage_block(ctrl, 8, 16, 8, 16, value=1.0)
+    pyramid.paint((8, 16), (8, 16), value=1.0)
 
-    txn = ctrl._write_buffer.transaction
-    stats = ctrl._rebuild_pyramid(txn)
-    ctrl._write_buffer.commit()
+    stats = pyramid.save()
 
     assert stats == {1: 1}
-    result = ctrl._data_store._ts_stores[1][4:8, 4:8].read().result()
+    result = pyramid.level(1)[4:8, 4:8]
     np.testing.assert_array_equal(result, np.ones((4, 4), dtype=np.float32))
 
 
 def test_no_rebuild_single_level(tmp_path: Path) -> None:
     """A single-level store returns an empty dict without raising."""
-    ctrl = _make_controller(
-        tmp_path,
-        level_shapes=[(16, 16)],
-        level_scales=[1.0],
-        block_size=8,
-    )
-    _stage_block(ctrl, 0, 8, 0, 8, value=1.0)
+    pyramid = _Pyramid(tmp_path, [(16, 16)], [1.0])
+    pyramid.paint((0, 8), (0, 8), value=1.0)
 
-    txn = ctrl._write_buffer.transaction
-    stats = ctrl._rebuild_pyramid(txn)
-    ctrl._write_buffer.commit()
+    stats = pyramid.save()
 
     assert stats == {}
-
-
-def test_rebuild_txn_none(tmp_path: Path) -> None:
-    """Passing txn=None returns an empty dict immediately."""
-    ctrl = _make_controller(
-        tmp_path,
-        level_shapes=[(16, 16), (8, 8)],
-        level_scales=[1.0, 2.0],
-        block_size=8,
-    )
-    _stage_block(ctrl, 0, 8, 0, 8, value=1.0)
-    stats = ctrl._rebuild_pyramid(None)
-    assert stats == {}
-    ctrl._write_buffer.abort()
 
 
 def test_three_level_rebuild(tmp_path: Path) -> None:
     """Rebuild propagates from s0 → s1 → s2 for a three-level pyramid."""
-    ctrl = _make_controller(
-        tmp_path,
-        level_shapes=[(32, 32), (16, 16), (8, 8)],
-        level_scales=[1.0, 2.0, 4.0],
-        block_size=8,
-    )
+    pyramid = _Pyramid(tmp_path, [(32, 32), (16, 16), (8, 8)], [1.0, 2.0, 4.0])
     # Paint a full s0 brick at (0,0).
-    _stage_block(ctrl, 0, 8, 0, 8, value=1.0)
+    pyramid.paint((0, 8), (0, 8), value=1.0)
 
-    txn = ctrl._write_buffer.transaction
-    stats = ctrl._rebuild_pyramid(txn)
-    ctrl._write_buffer.commit()
+    stats = pyramid.save()
 
     assert 1 in stats and stats[1] >= 1
     assert 2 in stats and stats[2] >= 1
 
     # s2 should contain the decimated value.
-    result = ctrl._data_store._ts_stores[2][0:4, 0:4].read().result()
+    result = pyramid.level(2)[0:4, 0:4]
     assert (result > 0).any(), "s2 should contain at least some painted values"
+
+
+@pytest.mark.parametrize(
+    ("shapes", "scales"),
+    [
+        # Every axis shrinks: a volume of cubic voxels.
+        ([(16, 32, 32), (8, 16, 16), (4, 8, 8)], [1, 2, 4]),
+        # Only y and x do, as for a time series or thick slices.
+        ([(16, 32, 32), (16, 16, 16)], [(1, 1, 1), (1, 2, 2)]),
+        # Odd sizes, where the last voxel of a level covers half as much.
+        ([(13, 31, 27), (7, 16, 14), (4, 8, 7)], [1, 2, 4]),
+    ],
+)
+def test_every_level_of_a_volume_is_the_finer_one_thinned_out(tmp_path, shapes, scales):
+    pyramid = _Pyramid(tmp_path, shapes, scales)
+    pyramid.paint((3, 9), (5, 20), (10, 27))
+
+    pyramid.save()
+
+    for k in range(1, len(shapes)):
+        stride = np.divide(scales[k], scales[k - 1])
+        every = tuple(slice(None, None, int(s)) for s in np.broadcast_to(stride, 3))
+        assert pyramid.level(k).any()
+        np.testing.assert_array_equal(pyramid.level(k), pyramid.level(k - 1)[every])

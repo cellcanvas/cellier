@@ -258,6 +258,7 @@ from cellier.viewer_model import DataManager, ViewerModel
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
+    from cellier.paint import AbstractPaintController
     from cellier.transform import AxisRef, BaseTransform, Plane
     from cellier.visuals._base_visual import BaseVisual, VisualOutline
     from cellier.visuals._label_memory import OutlineMode
@@ -1466,6 +1467,8 @@ class CellierController:
         # The plane gizmo of each canvas that has one: at most one per
         # canvas, on a clipping plane or a render plane.
         self._plane_gizmos: dict[UUID, PlaneGizmoController] = {}
+        # Paint sessions that have not ended, or are still saving.
+        self._paint_sessions: dict[UUID, AbstractPaintController] = {}
         # The source to stamp on the state event of a gizmo closed on
         # request, and whether one is being replaced (no event for the old).
         self._plane_gizmo_source: UUID | None = None
@@ -13123,9 +13126,10 @@ class CellierController:
         history_depth : int
             Maximum undoable strokes.
         autosave_interval_s : float | None
-            Seconds between automatic flushes for ``MultiscalePaintController``.
-            Each autosave rebuilds the pyramid and resets GPU paint textures.
-            ``None`` disables autosave.  Ignored for ``SyncPaintController``.
+            Save paint to disk this many seconds after it was made, in the
+            background (``MultiscalePaintController``).  ``None`` disables
+            autosave.  Ignored for ``SyncPaintController``, which paints the
+            array itself.
 
         Returns
         -------
@@ -14673,8 +14677,8 @@ class CellierController:
     def _clear_painted_tiles_2d(self, visual_id: UUID) -> None:
         """Clear the GPU paint textures for *visual_id*.
 
-        Called by `MultiscalePaintController.commit` and ``abort`` at
-        session end.
+        Called by `MultiscalePaintController` once saved paint is loaded, at
+        ``abort``, and when another slice comes into view.
         """
         scene_id = self._visual_to_scene[visual_id]
         scene_manager = self._render_manager._scenes[scene_id]
@@ -15142,6 +15146,10 @@ class CellierController:
         in an executor thread cannot be cancelled; close does not wait for
         it, and its result is dropped.
 
+        Waits for paint that is being saved.  Paint that is neither saved
+        nor being saved is discarded: call ``commit`` on the paint controller
+        first to keep it.
+
         Also disconnects the psygnal bridges from the model and clears the
         event buses.  Those hold the
         controller's own handlers, and psygnal keeps them **strongly**, so a
@@ -15152,6 +15160,9 @@ class CellierController:
 
         Safe to call more than once; the controller must not be used afterwards.
         """
+        # First: a paint session that is saving needs the viewer as it is.
+        for session in list(self._paint_sessions.values()):
+            session._viewer_closing()
         # Both of these cancel rather than await: close is synchronous, so a
         # task only observes its CancelledError once the loop runs again.  What
         # is guaranteed here is that nothing stays tracked and nothing is left

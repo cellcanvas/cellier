@@ -9,16 +9,19 @@ from uuid import UUID, uuid4
 
 import numpy as np
 
+from cellier._rounding import round_half_up
 from cellier.data._plane_clip import kept_points, plane_tuples
 from cellier.events._events import (
     CanvasMouseMove2DEvent,
     CanvasMousePress2DEvent,
     CanvasMouseRelease2DEvent,
 )
+from cellier.paint._brush import brush_voxels
 from cellier.paint._history import (
     ActiveStroke,
     CommandHistory,
     PaintStrokeCommand,
+    PendingValues,
 )
 
 if TYPE_CHECKING:
@@ -32,8 +35,10 @@ class AbstractPaintController(ABC):
     `ActiveStroke` accumulation, and camera-controller locking on
     the bound canvas.
 
-    A press starts a stroke and every move and the release extend it with
-    a ball of *brush_radius_voxels* round the pointer.  A press is ignored
+    A press starts a stroke, and every move and the release extend it: the
+    brush is a ball of *brush_radius_voxels* that runs in a straight line
+    from the last position to the new one.  A move with no button held means
+    that the release was lost; it ends the stroke.  A press is ignored
     when it falls outside the data, and refused, with a ``UserWarning``,
     when the visual cannot be painted faithfully in the current view (for
     example a tilted 2D view of the data).  The brush skips voxels the
@@ -94,6 +99,9 @@ class AbstractPaintController(ABC):
         self._brush_radius = float(brush_radius_voxels)
         self._history = CommandHistory(max_depth=history_depth)
         self._active_stroke: ActiveStroke | None = None
+        # Where the active stroke's brush was last: the voxel, and the world
+        # position along the axes the view slices.
+        self._brush_at: tuple[np.ndarray, np.ndarray] | None = None
         self._last_refusal: str | None = None
 
         # Concrete subclasses must set ``_data_shape`` and ``_displayed_axes``
@@ -115,30 +123,28 @@ class AbstractPaintController(ABC):
                 "before calling AbstractPaintController.__init__."
             )
 
-        bus = cellier_controller._outgoing_events
-        bus.subscribe(
-            CanvasMousePress2DEvent,
-            self._on_mouse_press,
-            entity_id=canvas_id,
-            owner_id=self._id,
-        )
-        bus.subscribe(
-            CanvasMouseMove2DEvent,
-            self._on_mouse_move,
-            entity_id=canvas_id,
-            owner_id=self._id,
-        )
-        bus.subscribe(
-            CanvasMouseRelease2DEvent,
-            self._on_mouse_release,
-            entity_id=canvas_id,
-            owner_id=self._id,
-        )
+        self._take_input()
+        cellier_controller._paint_sessions[self._id] = self
 
+    def _take_input(self) -> None:
+        """Listen to the canvas's pointer, and hold its camera still."""
+        for event_type, handler in (
+            (CanvasMousePress2DEvent, self._on_mouse_press),
+            (CanvasMouseMove2DEvent, self._on_mouse_move),
+            (CanvasMouseRelease2DEvent, self._on_mouse_release),
+        ):
+            self._controller._outgoing_events.subscribe(
+                event_type, handler, entity_id=self._canvas_id, owner_id=self._id
+            )
         # Hold the camera still last, so a construction failure leaves it
         # free.  A runtime lock, not the camera models' ``enabled`` (which a
         # saved file records).
-        cellier_controller._lock_camera_input(canvas_id, self._id)
+        self._controller._lock_camera_input(self._canvas_id, self._id)
+
+    def _release_input(self) -> None:
+        """Undo `_take_input`."""
+        self._controller._outgoing_events.unsubscribe_all(self._id)
+        self._controller._unlock_camera_input(self._canvas_id, self._id)
 
     # ------------------------------------------------------------------
     # Brush parameter accessors
@@ -170,11 +176,7 @@ class AbstractPaintController(ABC):
         # A previous stroke may never have received its release (pointer
         # capture broken by focus loss).  Finalise it so its voxels are
         # preserved in history rather than silently overwritten.
-        if self._active_stroke is not None:
-            command = self._active_stroke.finalise()
-            self._active_stroke = None
-            self._history.push(command)
-            self._on_stroke_completed(command)
+        self._end_stroke()
         # The view or the transform may have changed since this controller
         # was made: a stroke that cannot be painted faithfully is not
         # started.
@@ -205,7 +207,7 @@ class AbstractPaintController(ABC):
         voxel_coord = visual_model.transform.imap_coordinates(
             np.atleast_2d(world_coord)
         )[0]
-        voxel = np.round(voxel_coord).astype(np.int64)
+        voxel = _nearest_voxel(voxel_coord)
         return all(0 <= int(voxel[i]) < self._data_shape[i] for i in range(len(voxel)))
 
     def _on_mouse_move(self, event: CanvasMouseMove2DEvent) -> None:
@@ -218,12 +220,24 @@ class AbstractPaintController(ABC):
             and event.gesture_id != self._active_stroke.gesture_id
         ):
             return
+        if not event.buttons:
+            # The release never arrived (it happened outside the window, or
+            # the window lost focus): this is a hover, not part of the stroke.
+            self._end_stroke()
+            return
         self._apply_brush(event.world_coordinate)
 
     def _on_mouse_release(self, event: CanvasMouseRelease2DEvent) -> None:
         if self._active_stroke is None:
             return
         self._apply_brush(event.world_coordinate)
+        self._end_stroke()
+
+    def _end_stroke(self) -> None:
+        """Put the active stroke, if there is one, on the history."""
+        self._brush_at = None
+        if self._active_stroke is None:
+            return
         command = self._active_stroke.finalise()
         self._active_stroke = None
         self._history.push(command)
@@ -234,16 +248,31 @@ class AbstractPaintController(ABC):
     # ------------------------------------------------------------------
 
     def _apply_brush(self, world_coord: np.ndarray) -> None:
-        """Convert a world coordinate to voxel indices and write the brush."""
+        """Move the brush to *world_coord* and write the voxels it covers.
+
+        Pointer moves are merged until the next frame, so they can be far
+        apart: the brush runs in a line from where the stroke last was.
+        """
         scene_model = self._controller._model.scenes[self._scene_id]
         visual_model = next(v for v in scene_model.visuals if v.id == self._visual_id)
         voxel_coord = visual_model.transform.imap_coordinates(
             np.atleast_2d(world_coord)
         )[0]
-        voxel_center = np.round(voxel_coord).astype(np.int64)
-        voxel_indices = self._voxels_in_radius(voxel_center, self._brush_radius)
-        # The brush is a ball of voxels round the pick and would reach
-        # across a clipping plane: write only the voxels that are drawn.
+        voxel = _nearest_voxel(voxel_coord)
+        sliced = np.delete(
+            np.asarray(world_coord, dtype=np.float64),
+            list(scene_model.dims.selection.displayed_axes),
+        )
+        start = voxel
+        # After a change of slice the line would run through slices that
+        # were never in view.
+        if self._brush_at is not None and np.array_equal(self._brush_at[1], sliced):
+            start = self._brush_at[0]
+        if self._active_stroke is not None:
+            self._brush_at = (voxel, sliced)
+        voxel_indices = brush_voxels(start, voxel, self._brush_radius, self._data_shape)
+        # The brush would reach across a clipping plane: write only the
+        # voxels that are drawn.
         planes = plane_tuples(visual_model.clipping_planes)
         if planes and voxel_indices.shape[0]:
             voxel_indices = voxel_indices[
@@ -259,40 +288,23 @@ class AbstractPaintController(ABC):
         if self._active_stroke is not None:
             self._active_stroke.record(voxel_indices, old_values, new_values)
 
-    def _voxels_in_radius(self, center: np.ndarray, radius: float) -> np.ndarray:
-        """Return integer voxel indices within *radius* of *center*.
-
-        Returns shape ``(N, ndim)`` int64 array in data-array axis order.
-        Only returns indices that fall within ``[0, shape)`` along each
-        axis.
-        """
-        ndim = len(center)
-        r = int(np.ceil(radius))
-        axis_indices: list[np.ndarray] = []
-        for i in range(ndim):
-            c = int(center[i])
-            lo = max(0, c - r)
-            hi = min(self._data_shape[i], c + r + 1)
-            axis_indices.append(np.arange(lo, hi, dtype=np.int64))
-        if any(len(a) == 0 for a in axis_indices):
-            return np.zeros((0, ndim), dtype=np.int64)
-        grids = np.meshgrid(*axis_indices, indexing="ij")
-        candidates = np.stack([g.ravel() for g in grids], axis=1)
-        distances = np.linalg.norm(
-            candidates.astype(np.float64) - center.astype(np.float64), axis=1
-        )
-        return candidates[distances <= radius]
-
     # ------------------------------------------------------------------
     # Undo / redo (shared)
     # ------------------------------------------------------------------
 
     def undo(self) -> None:
-        """Undo the most recent stroke."""
-        command = self._history.undo()
+        """Undo the most recent stroke.
+
+        Waits if the store has not yet delivered what the stroke painted
+        over, and raises the store's error if it cannot; the stroke can then
+        still be undone.
+        """
+        command = self._history.peek_undo()
         if command is None:
             return
-        self._write_values(command.voxel_indices, command.old_values)
+        old_values = command.old_values
+        self._history.undo()
+        self._write_values(command.voxel_indices, old_values)
 
     def redo(self) -> None:
         """Redo the most recently undone stroke."""
@@ -302,21 +314,52 @@ class AbstractPaintController(ABC):
         self._write_values(command.voxel_indices, command.new_values)
 
     # ------------------------------------------------------------------
+    # Saving (shared)
+    # ------------------------------------------------------------------
+
+    @property
+    def is_saving(self) -> bool:
+        """Whether paint is being written to the store now."""
+        return False
+
+    @property
+    def last_save_error(self) -> Exception | None:
+        """Why the latest save failed, or ``None`` if it did not."""
+        return None
+
+    async def wait_until_saved(self) -> None:
+        """Wait for the saves that are running, if there are any.
+
+        Raises
+        ------
+        Exception
+            The store's error, if the last of them failed.
+        """
+        return None
+
+    # ------------------------------------------------------------------
     # Teardown (shared)
     # ------------------------------------------------------------------
 
     def _teardown(self) -> None:
-        """Unsubscribe bus events and release the camera."""
-        self._controller._outgoing_events.unsubscribe_all(self._id)
-        self._controller._unlock_camera_input(self._canvas_id, self._id)
+        """Release the pointer and the camera, and leave the viewer."""
+        self._release_input()
+        self._controller._paint_sessions.pop(self._id, None)
+
+    def _viewer_closing(self) -> None:
+        """Called by the viewer's ``close``: finish what must not be lost."""
+        self._teardown()
 
     # ------------------------------------------------------------------
     # Abstract storage hooks
     # ------------------------------------------------------------------
 
     @abstractmethod
-    def _read_old_values(self, voxel_indices: np.ndarray) -> np.ndarray:
+    def _read_old_values(self, voxel_indices: np.ndarray) -> np.ndarray | PendingValues:
         """Return the current values of the voxels a brush is about to paint.
+
+        Called on the GUI thread for every brush step, so it must not wait
+        for a slow store: start the read and return `PendingValues`.
 
         Parameters
         ----------
@@ -325,7 +368,7 @@ class AbstractPaintController(ABC):
 
         Returns
         -------
-        np.ndarray
+        np.ndarray or PendingValues
             ``(n,)`` values in the store's dtype (``_store_dtype``).  They
             are recorded on the stroke, so undo can restore them.
         """
@@ -362,7 +405,11 @@ class AbstractPaintController(ABC):
 
     @abstractmethod
     def commit(self) -> None:
-        """End the session, persisting all painted data."""
+        """End the session, persisting all painted data.
+
+        May return before the data is written; see `is_saving` and
+        `wait_until_saved`.
+        """
         ...
 
     @abstractmethod
@@ -373,3 +420,8 @@ class AbstractPaintController(ABC):
         ``abort`` for its limits.
         """
         ...
+
+
+def _nearest_voxel(voxel_coord: np.ndarray) -> np.ndarray:
+    """The voxel a data position is in, by the rule the slice is chosen with."""
+    return np.array([round_half_up(value) for value in voxel_coord], dtype=np.int64)

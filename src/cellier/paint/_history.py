@@ -2,17 +2,83 @@
 
 from __future__ import annotations
 
+import threading
 from collections import deque
-from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from uuid import UUID
 
 
-@dataclass(frozen=True)
+class PendingValues:
+    """Voxel values of which some are still being read from a store.
+
+    Parameters
+    ----------
+    values : np.ndarray
+        ``(n,)`` values, right where *missing* is ``False``.  Filled in place.
+    missing : np.ndarray
+        ``(n,)`` bool: the values to take from the read.
+    read : Callable[[], Any]
+        Starts the read of the missing values, in order, and returns a future
+        (anything with ``result()``).  Called once here, and again after a
+        read that failed.
+    """
+
+    def __init__(
+        self, values: np.ndarray, missing: np.ndarray, read: Callable[[], Any]
+    ) -> None:
+        self._values = values
+        self._missing = missing
+        self._read = read
+        self._future: Any = read()
+        # An undo and a save may ask at once, from two threads.
+        self._lock = threading.Lock()
+
+    def result(self) -> np.ndarray:
+        """Wait for the read, and return every value.
+
+        Raises
+        ------
+        Exception
+            The store's error, if the read failed.  The next call reads again.
+        """
+        with self._lock:
+            if self._future is not None:
+                try:
+                    found = self._future.result()
+                except Exception:
+                    self._future = self._read()
+                    raise
+                self._values[self._missing] = found
+                self._future = None
+            return self._values
+
+
+class _StrokeValues:
+    """The old values of a whole stroke: of each voxel, the first one seen."""
+
+    def __init__(
+        self, chunks: list[np.ndarray | PendingValues], first: np.ndarray, dtype: Any
+    ) -> None:
+        self._chunks = chunks
+        self._first = first
+        self._dtype = dtype
+
+    def result(self) -> np.ndarray:
+        chunks = [
+            np.asarray(
+                chunk if isinstance(chunk, np.ndarray) else chunk.result(),
+                dtype=self._dtype,
+            )
+            for chunk in self._chunks
+        ]
+        return np.concatenate(chunks)[self._first]
+
+
 class PaintStrokeCommand:
     """Immutable record of one completed brush stroke.
 
@@ -25,16 +91,52 @@ class PaintStrokeCommand:
         data-array order (e.g. ``(z, y, x)`` for a 3-D store).
     old_values : np.ndarray
         Shape ``(N,)``, in the store's dtype.  Value at each voxel before
-        the stroke.
+        the stroke.  If the store has not delivered them yet, the first
+        access waits for it, and raises the store's error if it fails.
     new_values : np.ndarray
         Shape ``(N,)``, in the store's dtype.  Value written by the stroke.
     """
 
-    visual_id: UUID
-    data_store_id: UUID
-    voxel_indices: np.ndarray
-    old_values: np.ndarray
-    new_values: np.ndarray
+    def __init__(
+        self,
+        visual_id: UUID,
+        data_store_id: UUID,
+        voxel_indices: np.ndarray,
+        old_values: np.ndarray | _StrokeValues,
+        new_values: np.ndarray,
+    ) -> None:
+        self._visual_id = visual_id
+        self._data_store_id = data_store_id
+        self._voxel_indices = voxel_indices
+        self._old_values = old_values
+        self._new_values = new_values
+
+    @property
+    def visual_id(self) -> UUID:
+        """The painted visual."""
+        return self._visual_id
+
+    @property
+    def data_store_id(self) -> UUID:
+        """The store the stroke wrote to."""
+        return self._data_store_id
+
+    @property
+    def voxel_indices(self) -> np.ndarray:
+        """The painted voxels, one per row."""
+        return self._voxel_indices
+
+    @property
+    def old_values(self) -> np.ndarray:
+        """The values before the stroke; waits for the store if need be."""
+        if not isinstance(self._old_values, np.ndarray):
+            self._old_values = self._old_values.result()
+        return self._old_values
+
+    @property
+    def new_values(self) -> np.ndarray:
+        """The values the stroke wrote."""
+        return self._new_values
 
 
 class ActiveStroke:
@@ -72,7 +174,7 @@ class ActiveStroke:
         self._gesture_id = gesture_id
         self._dtype = None if dtype is None else np.dtype(dtype)
         self._voxel_chunks: list[np.ndarray] = []
-        self._old_chunks: list[np.ndarray] = []
+        self._old_chunks: list[np.ndarray | PendingValues] = []
         self._new_chunks: list[np.ndarray] = []
         self._finalised = False
 
@@ -84,14 +186,20 @@ class ActiveStroke:
     def record(
         self,
         voxel_indices: np.ndarray,
-        old_values: np.ndarray,
+        old_values: np.ndarray | PendingValues,
         new_values: np.ndarray,
     ) -> None:
-        """Append the voxels painted in one brush application."""
+        """Append the voxels painted in one brush application.
+
+        *old_values* may still be on their way from the store
+        (`PendingValues`); nothing here waits for them.
+        """
         if self._finalised:
             raise RuntimeError("Cannot record on a finalised ActiveStroke.")
         self._voxel_chunks.append(np.asarray(voxel_indices, dtype=np.int64))
-        self._old_chunks.append(np.asarray(old_values, dtype=self._dtype))
+        if not isinstance(old_values, PendingValues):
+            old_values = np.asarray(old_values, dtype=self._dtype)
+        self._old_chunks.append(old_values)
         self._new_chunks.append(np.asarray(new_values, dtype=self._dtype))
 
     def finalise(self) -> PaintStrokeCommand:
@@ -107,12 +215,13 @@ class ActiveStroke:
         self._finalised = True
         if self._voxel_chunks:
             voxel_indices_all = np.concatenate(self._voxel_chunks, axis=0)
-            old_values_all = np.concatenate(self._old_chunks, axis=0)
             new_values_all = np.concatenate(self._new_chunks, axis=0)
             voxel_indices, first_idx = np.unique(
                 voxel_indices_all, axis=0, return_index=True
             )
-            old_values = old_values_all[first_idx]
+            old_values = _StrokeValues(self._old_chunks, first_idx, self._dtype)
+            if not any(isinstance(c, PendingValues) for c in self._old_chunks):
+                old_values = old_values.result()
             new_values = new_values_all[first_idx]
         else:
             voxel_indices = np.zeros((0, 0), dtype=np.int64)
@@ -149,6 +258,15 @@ class CommandHistory:
     def can_redo(self) -> bool:
         """True if there is at least one command on the redo stack."""
         return bool(self._redo_stack)
+
+    def clear(self) -> None:
+        """Forget every command."""
+        self._undo_stack.clear()
+        self._redo_stack.clear()
+
+    def peek_undo(self) -> PaintStrokeCommand | None:
+        """The command `undo` would return next, left where it is."""
+        return self._undo_stack[-1] if self._undo_stack else None
 
     def push(self, command: PaintStrokeCommand) -> None:
         """Push a new command; clears the redo stack."""

@@ -312,15 +312,15 @@ class TensorStoreCacheMixin(CellierModel):
     # ── Paint interlock ─────────────────────────────────────────────────
 
     def register_paint_writer(self, writer: Any) -> None:
-        """Record the paint write buffer currently open on this store.
+        """Record the paint session that writes to this store.
 
         Held weakly: a controller that is dropped without tearing down does
         not leave the store permanently locked.
 
         The first registration reopens the handles with rechecks on, on the
         same context, so a write from outside this store is not masked by
-        the cache while painting.  Registering again while registered (a
-        fresh buffer after an autosave) only swaps the reference.  A
+        the cache while painting.  Registering again while registered only
+        swaps the reference.  A
         transaction already open on the old handle is unaffected: it shares
         the context, so its staged and committed writes are visible through
         the new handles.
@@ -329,14 +329,14 @@ class TensorStoreCacheMixin(CellierModel):
         ----------
         writer : Any
             An object with a ``transaction`` property that is ``None``
-            whenever no transaction is open -- i.e. a
-            ``TensorStoreWriteBuffer``.
+            whenever no transaction is open: a ``MultiscalePaintController``,
+            which has one while it saves, or a ``TensorStoreWriteBuffer``.
         """
         self._paint_writer_ref = weakref.ref(writer)
         self._sync_rechecks()
 
     def unregister_paint_writer(self) -> None:
-        """Forget the paint write buffer, undoing `register_paint_writer`.
+        """Forget the paint session, undoing `register_paint_writer`.
 
         Reopens the handles with rechecks off again, unless
         ``recheck_cached_data`` keeps them on.
@@ -345,7 +345,7 @@ class TensorStoreCacheMixin(CellierModel):
         self._sync_rechecks()
 
     def _has_open_paint_transaction(self) -> bool:
-        """Whether a paint transaction is currently open on this store."""
+        """Whether paint is being saved to this store now."""
         if self._paint_writer_ref is None:
             return False
         writer = self._paint_writer_ref()
@@ -456,9 +456,8 @@ class TensorStoreCacheMixin(CellierModel):
             If *value* is out of range for the field.
         RuntimeError
             If a paint transaction is open on this store.  Reopening would
-            leave the paint write buffer holding a handle bound to the
-            discarded pool, so the change is refused until the stroke is
-            committed or aborted.
+            leave the save that is running with handles bound to the
+            discarded pool, so the change is refused until it has finished.
         """
         if key == "recheck_cached_data":
             super().__setattr__(key, value)
@@ -485,8 +484,8 @@ class TensorStoreCacheMixin(CellierModel):
             raise RuntimeError(
                 f"Cannot change {key} while a paint transaction is "
                 "open on this store: the paint write buffer holds a handle "
-                "bound to the current cache pool.  Commit or abort the stroke "
-                "first."
+                "bound to the current cache pool.  Wait for the commit or "
+                "autosave to finish."
             )
 
         super().__setattr__(key, value)

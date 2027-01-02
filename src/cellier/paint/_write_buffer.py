@@ -1,6 +1,6 @@
 """Staged write buffer for the multiscale paint controller.
 
-The `WriteBuffer` protocol lets paint controllers stage voxel
+The `WriteBuffer` protocol lets a save stage voxel
 writes in memory and either flush them to durable storage (``commit``)
 or discard them (``abort``).  The default `TensorStoreWriteBuffer`
 uses a `tensorstore.Transaction` to provide read-your-writes
@@ -37,8 +37,9 @@ class WriteBuffer(Protocol):
     Concrete implementations stage writes in RAM, allow read-your-writes
     visibility, and flush or discard atomically.
 
-    Implementations must be safe to call from the Qt main thread; the
-    paint controller never invokes them from a background thread.
+    Implementations must be safe to call from a background thread: the
+    paint controller makes, fills and commits a buffer per save on its worker
+    thread.
     """
 
     def stage(self, voxel_indices: np.ndarray, values: np.ndarray) -> None:
@@ -93,7 +94,7 @@ class TensorStoreWriteBuffer:
 
     After ``commit`` or ``abort`` the buffer is one-shot — calling
     ``stage`` again will fail since the transaction has been finalised.
-    The paint controller wraps lifecycle management around this.
+    The paint controller uses one per save.
     """
 
     def __init__(
