@@ -7,7 +7,8 @@ from uuid import uuid4
 
 from psygnal import Signal
 
-from cellier.gui._appearance_fields import VisualIdGroup
+from cellier._weak_callback import weak_callback
+from cellier.gui._appearance_fields import normalize_visual_ids
 from cellier.gui._loading import (
     COARSEST_LEVEL_TEXT,
     LOADING_CONFIG_TITLE,
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
     from cellier.events import SubscriptionSpec
 
 
-class QtLoadingConfigControls(VisualIdGroup):
+class QtLoadingConfigControls:
     """Every ``ProgressiveLoadingConfig`` field of a multiscale visual.
 
     One row per field: the backstop's level ("coarsest" for ``None``), its
@@ -83,7 +84,6 @@ class QtLoadingConfigControls(VisualIdGroup):
         from cellier.gui.qt.visuals._chrome import titled_group
 
         self.widget_id = uuid4()
-        self._init_visual_ids(visual_id)
 
         content = QWidget(parent)
         column = QVBoxLayout(content)
@@ -91,30 +91,39 @@ class QtLoadingConfigControls(VisualIdGroup):
         form = QFormLayout()
         column.addLayout(form)
 
+        self._editor = LoadingConfigEditor(
+            normalize_visual_ids(visual_id),
+            loading,
+            self.widget_id,
+            self.changed.emit,
+            self._show,
+        )
+        # The slots are lambdas that hold the editor weakly: Qt keeps a lambda
+        # out of the garbage collector's sight, and through the editor it
+        # would keep this control for good.
+        edit = weak_callback(self._editor.edit)
         self._inputs: dict[str, Any] = {}
         for field in loading_config_fields(n_levels):
             name = field.name
             if field.kind == "bool":
                 widget = QCheckBox(content)
-                widget.toggled.connect(lambda v, n=name: self._editor.edit(n, v))
+                widget.toggled.connect(lambda v, n=name: edit(n, v))
             elif field.kind == "choice":
                 widget = QComboBox(content)
                 widget.addItems(list(field.choices))
-                widget.currentTextChanged.connect(
-                    lambda v, n=name: self._editor.edit(n, v)
-                )
+                widget.currentTextChanged.connect(lambda v, n=name: edit(n, v))
             elif field.kind == "level":
                 widget = QSpinBox(content)
                 widget.setRange(int(field.minimum), int(field.maximum))
                 # 0 stands for None, the coarsest level.
                 widget.setSpecialValueText(COARSEST_LEVEL_TEXT)
-                widget.valueChanged.connect(lambda v, n=name: self._editor.edit(n, v))
+                widget.valueChanged.connect(lambda v, n=name: edit(n, v))
             else:
                 widget = QDoubleSpinBox(content)
                 widget.setRange(field.minimum, field.maximum)
                 widget.setSingleStep(field.step)
                 widget.setDecimals(2)
-                widget.valueChanged.connect(lambda v, n=name: self._editor.edit(n, v))
+                widget.valueChanged.connect(lambda v, n=name: edit(n, v))
             self._inputs[name] = widget
             form.addRow(field.label, widget)
 
@@ -126,9 +135,6 @@ class QtLoadingConfigControls(VisualIdGroup):
 
         self._group = titled_group(
             self.DEFAULT_TITLE if title is None else title, content, parent
-        )
-        self._editor = LoadingConfigEditor(
-            self._visual_ids, loading, self.widget_id, self.changed.emit, self._show
         )
         self._show(dict(loading), "")
 
@@ -152,6 +158,11 @@ class QtLoadingConfigControls(VisualIdGroup):
     def input(self, field: str):
         """The control for one field (for tests and scripting)."""
         return self._inputs[field]
+
+    @property
+    def visual_ids(self) -> tuple[UUID, ...]:
+        """The visual ids this widget drives, always as a tuple."""
+        return self._editor.visual_ids
 
     def close(self) -> None:
         """Emit ``closed`` to trigger bus unsubscription via the controller."""

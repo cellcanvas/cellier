@@ -22,35 +22,26 @@ from uuid import uuid4
 
 from psygnal import Signal
 
-from cellier.events import (
-    DimsChangedEvent,
-    ImageCompositeUpdateEvent,
-    SubscriptionSpec,
-)
-from cellier.gui._appearance_fields import VisualIdGroup
+from cellier.gui._appearance_fields import normalize_visual_ids
 from cellier.gui._image_controls import (
     FIELD_LABELS,
     FRACTION_DECIMALS,
     HIDEABLE_FIELDS,
-    INBOUND_EVENT_TYPES,
     INT_FIELD_RANGES,
     MIN_TRACK_WIDTH_PX,
     MIN_WIDTH_RANGE,
     MODE_FIELDS,
-    displayed_dimensions,
-    image_update_event,
-    inbound_target,
-    mode_values,
-    row_visible,
-    validate_n_displayed_dimensions,
+    ImageControlsEditor,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
     from uuid import UUID
 
+    from cellier.events import DimsChangedEvent, SubscriptionSpec
 
-class QtImageControls(VisualIdGroup):
+
+class QtImageControls:
     """Bidirectional image appearance control on the cellier bus.
 
     One control per image visual (or per group of ``OrthoViewer`` panel
@@ -132,11 +123,19 @@ class QtImageControls(VisualIdGroup):
         from cellier.gui.qt.visuals._chrome import titled_group
 
         self.widget_id = uuid4()
-        self._init_visual_ids(visual_id)
+        self._editor = ImageControlsEditor(
+            normalize_visual_ids(visual_id),
+            values,
+            n_displayed_dimensions,
+            scene_ids,
+            self.widget_id,
+            self.changed.emit,
+            self._show,
+            self._set_composite,
+            self._apply_row_visibility,
+        )
         self._values = values
         self._fields = set(values["fields"])
-        # A MaskedImage's rows follow their own 2D/3D rule.
-        self._masked = bool(values.get("masked", False))
         self._labels = {**FIELD_LABELS, **(values.get("labels") or {})}
         # (page, channel, field) -> apply a value with the control's signals
         # blocked, for the inbound path.
@@ -147,18 +146,6 @@ class QtImageControls(VisualIdGroup):
         # (page, channel, field) -> (form layout, control) for every row that
         # can hide; see _apply_row_visibility.
         self._rows: dict[tuple[str, int | None, str], tuple[object, object]] = {}
-        # (page, channel) -> that page's current render mode.
-        self._render_modes: dict[tuple[str, int | None], str] = {
-            ("single", None): values["single"]["render_mode"],
-            **{
-                ("channel", int(k)): v["render_mode"]
-                for k, v in values["channels"].items()
-            },
-        }
-        self._n_displayed_dimensions = validate_n_displayed_dimensions(
-            n_displayed_dimensions
-        )
-        self._scene_ids = tuple(scene_ids)
 
         self._container = QWidget(parent)
         layout = QVBoxLayout(self._container)
@@ -227,47 +214,41 @@ class QtImageControls(VisualIdGroup):
         Follows the scenes the control was given; setting it re-applies the
         rows until the next change on one of them.
         """
-        return self._n_displayed_dimensions
+        return self._editor.n_displayed_dimensions
 
     @n_displayed_dimensions.setter
     def n_displayed_dimensions(self, value: int) -> None:
-        self._n_displayed_dimensions = validate_n_displayed_dimensions(value)
-        self._apply_row_visibility()
+        self._editor.n_displayed_dimensions = value
+
+    @property
+    def visual_ids(self) -> tuple[UUID, ...]:
+        """The visual ids this widget drives, always as a tuple."""
+        return self._editor.visual_ids
 
     def close(self) -> None:
         """Emit ``closed`` to trigger bus unsubscription via the controller."""
         self.closed.emit()
 
-    def subscription_specs(self) -> list:
+    def subscription_specs(self) -> list[SubscriptionSpec]:
         """One subscription per inbound event type per driven visual.
 
         Plus one ``DimsChangedEvent`` subscription per followed scene.
         """
-        specs = []
-        for event_type in INBOUND_EVENT_TYPES:
-            specs.extend(self._group_specs(event_type, self._on_event))
-        specs.extend(
-            SubscriptionSpec(
-                event_type=DimsChangedEvent,
-                handler=self._on_dims_changed,
-                entity_id=scene_id,
-            )
-            for scene_id in self._scene_ids
-        )
-        return specs
+        return self._editor.subscription_specs(self._on_event, self._on_dims_changed)
 
     # ── Building ────────────────────────────────────────────────────────
 
     def _shared_rows(self, layout, values) -> None:
         from qtpy.QtWidgets import QCheckBox, QComboBox
 
+        edit = self._editor.edit
         shared = values["shared"]
         for field in ("visible", "depth_write"):
             if field not in self._fields:
                 continue
             box = QCheckBox()
             box.setChecked(shared[field])
-            box.toggled.connect(lambda v, f=field: self._emit("shared", f, bool(v)))
+            box.toggled.connect(lambda v, f=field: edit("shared", f, bool(v)))
             self._appliers[("shared", None, field)] = _checkbox_applier(box)
             self._controls[("shared", None, field)] = box
             layout.addRow(FIELD_LABELS[field], box)
@@ -280,7 +261,7 @@ class QtImageControls(VisualIdGroup):
             combo.addItems(list(choices))
             combo.setCurrentText(shared[field])
             combo.currentTextChanged.connect(
-                lambda text, f=field: self._emit("shared", f, text)
+                lambda text, f=field: edit("shared", f, text)
             )
             self._appliers[("shared", None, field)] = _combo_applier(combo)
             self._controls[("shared", None, field)] = combo
@@ -299,7 +280,7 @@ class QtImageControls(VisualIdGroup):
             combo.addItems(list(choices))
             combo.setCurrentText(shared[field])
             combo.currentTextChanged.connect(
-                lambda text, f=field: self._emit("shared", f, text)
+                lambda text, f=field: edit("shared", f, text)
             )
             self._appliers[("shared", None, field)] = _combo_applier(combo)
             self._controls[("shared", None, field)] = combo
@@ -314,7 +295,7 @@ class QtImageControls(VisualIdGroup):
             combo.addItems(values["choices"][field])
             combo.setCurrentText(shared[field])
             combo.currentTextChanged.connect(
-                lambda text: self._emit("shared", "target_bricks", text)
+                lambda text: edit("shared", "target_bricks", text)
             )
             self._appliers[("shared", None, field)] = _combo_applier(combo)
             self._controls[("shared", None, field)] = combo
@@ -334,13 +315,12 @@ class QtImageControls(VisualIdGroup):
         from qtpy.QtCore import Qt
         from superqt import QLabeledDoubleSlider
 
+        edit = self._editor.edit
         slider = QLabeledDoubleSlider(Qt.Orientation.Horizontal)
         slider.setDecimals(FRACTION_DECIMALS)
         slider.setRange(0.0, 10.0)
         slider.setValue(values["shared"]["attenuation"])
-        slider.valueChanged.connect(
-            lambda v: self._emit("shared", "attenuation", float(v))
-        )
+        slider.valueChanged.connect(lambda v: edit("shared", "attenuation", float(v)))
         key = ("shared", None, "attenuation")
         applier = _value_applier(slider)
         previous = self._appliers.get(key)
@@ -369,13 +349,17 @@ class QtImageControls(VisualIdGroup):
         layout = QFormLayout(rows)
         layout.setContentsMargins(0, 0, 0, 0)
 
+        # The slots below are lambdas.  They hold the editor's method, not this
+        # control: Qt would keep a control they held for good.
+        edit = self._editor.edit
+
         def emit(field):
-            return lambda value: self._emit(page, field, value, channel)
+            return lambda value: edit(page, field, value, channel)
 
         if page == "channel":
             box = QCheckBox()
             box.setChecked(bool(mode["visible"]))
-            box.toggled.connect(lambda v: self._emit(page, "visible", bool(v), channel))
+            box.toggled.connect(lambda v: edit(page, "visible", bool(v), channel))
             self._appliers[(page, channel, "visible")] = _checkbox_applier(box)
             self._controls[(page, channel, "visible")] = box
             layout.addRow(FIELD_LABELS["visible"], box)
@@ -391,7 +375,7 @@ class QtImageControls(VisualIdGroup):
                 # resolve the name of one built inline.
                 control.setCurrentColormap(_mode_colormap(values, page, channel, mode))
                 control.currentColormapChanged.connect(
-                    lambda cm, f=field: self._emit(page, f, _colormap_name(cm), channel)
+                    lambda cm, f=field: edit(page, f, _colormap_name(cm), channel)
                 )
                 applier = _colormap_applier(control)
             elif field == "clim":
@@ -403,7 +387,7 @@ class QtImageControls(VisualIdGroup):
                 _set_min_track_width(control)
                 control.setValue(tuple(mode["clim"]))
                 control.valueChanged.connect(
-                    lambda v: self._emit(page, "clim", list(v), channel)
+                    lambda v: edit(page, "clim", list(v), channel)
                 )
                 applier = _value_applier(control, tuple)
             elif field == "render_mode":
@@ -423,7 +407,7 @@ class QtImageControls(VisualIdGroup):
                 control.setRange(*values["int_ranges"][field])
                 control.setValue(int(mode[field]))
                 control.valueChanged.connect(
-                    lambda v, f=field: self._emit(page, f, int(v), channel)
+                    lambda v, f=field: edit(page, f, int(v), channel)
                 )
                 applier = _value_applier(control, int)
             elif field == "surface_min_width_px":
@@ -434,7 +418,7 @@ class QtImageControls(VisualIdGroup):
                 control.setDecimals(FRACTION_DECIMALS)
                 control.setValue(float(mode[field]))
                 control.valueChanged.connect(
-                    lambda v, f=field: self._emit(page, f, float(v), channel)
+                    lambda v, f=field: edit(page, f, float(v), channel)
                 )
                 applier = _value_applier(control)
             else:  # opacity, iso_threshold, surface_thickness
@@ -457,7 +441,7 @@ class QtImageControls(VisualIdGroup):
                     control.setRange(0.0, 1.0)
                 control.setValue(float(mode[field]))
                 control.valueChanged.connect(
-                    lambda v, f=field: self._emit(page, f, float(v), channel)
+                    lambda v, f=field: edit(page, f, float(v), channel)
                 )
                 applier = _value_applier(control)
             self._appliers[(page, channel, field)] = applier
@@ -490,28 +474,10 @@ class QtImageControls(VisualIdGroup):
 
     # ── widget -> model ─────────────────────────────────────────────────
 
-    def _emit(self, page: str, field: str, value: Any, channel: int | None = None):
-        if field == "render_mode":
-            self._set_render_mode(page, channel, value)
-        for visual_id in self._visual_ids:
-            self.changed.emit(
-                image_update_event(
-                    self.widget_id, visual_id, page, field, value, channel
-                )
-            )
-
     def _on_composite_toggled(self, checked: bool) -> None:
         """Switch pages and ask for the mode; go back if the switch is refused."""
-        checked = bool(checked)
         self._pages.setCurrentIndex(1 if checked else 0)
-        try:
-            for visual_id in self._visual_ids:
-                self.changed.emit(
-                    ImageCompositeUpdateEvent(self.widget_id, visual_id, checked)
-                )
-        except Exception:
-            self._set_composite(not checked)
-            raise
+        self._editor.set_composite(checked)
 
     # ── model -> widget ─────────────────────────────────────────────────
 
@@ -521,17 +487,8 @@ class QtImageControls(VisualIdGroup):
         self._composite_box.blockSignals(False)
         self._pages.setCurrentIndex(1 if composite else 0)
 
-    def _on_dims_changed(self, event) -> None:
-        """Follow a scene's switch between 2D and 3D display."""
-        if not event.displayed_axes_changed:
-            return
-        n = displayed_dimensions(event.dims_state)
-        if n is not None and n != self._n_displayed_dimensions:
-            self.n_displayed_dimensions = n
-
-    def _set_render_mode(self, page: str, channel: int | None, mode: str) -> None:
-        self._render_modes[(page, channel)] = str(mode)
-        self._apply_row_visibility()
+    def _on_dims_changed(self, event: DimsChangedEvent) -> None:
+        self._editor.on_dims_changed(event)
 
     def _apply_row_visibility(self) -> None:
         """Show or hide every row that can hide, from the current state.
@@ -539,44 +496,17 @@ class QtImageControls(VisualIdGroup):
         Recomputed in full on every trigger (startup, a render-mode change
         from either side, a 2D/3D switch) so the rule lives in one place.
         """
-        channel_modes = [
-            mode for (page, _), mode in self._render_modes.items() if page == "channel"
-        ]
         for (page, channel, field), (layout, control) in self._rows.items():
-            if page == "composite":
-                modes = channel_modes
-            else:
-                modes = [self._render_modes.get((page, channel), "")]
-            layout.setRowVisible(
-                control,
-                row_visible(
-                    field, modes, self._n_displayed_dimensions, masked=self._masked
-                ),
-            )
+            layout.setRowVisible(control, self._editor.row_shown(page, channel, field))
 
     def _on_event(self, event) -> None:
-        if event.source_id == self.widget_id:
-            return
-        target = inbound_target(event)
-        if target is None:
-            return
-        page, channel, field, value = target
-        if page == "composite":
-            self._set_composite(value)
-            return
-        if page == "single" and field is None:
-            replaced = mode_values(value)
-            for name, new in replaced.items():
-                applier = self._appliers.get(("single", None, name))
-                if applier is not None:
-                    applier(new)
-            self._set_render_mode("single", None, replaced["render_mode"])
-            return
-        applier = self._appliers.get((page, channel, field))
-        if applier is not None:
-            applier(value)
-        if field == "render_mode" and (page, channel) in self._render_modes:
-            self._set_render_mode(page, channel, value)
+        self._editor.on_changed(event)
+
+    def _show(self, page: str, channel: int | None, values: Mapping[str, Any]) -> None:
+        for field, value in values.items():
+            applier = self._appliers.get((page, channel, field))
+            if applier is not None:
+                applier(value)
 
 
 def _mode_colormap(values: dict, page: str, channel: int | None, mode: dict):

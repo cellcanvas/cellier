@@ -84,11 +84,11 @@ def test_toggle_click_uses_live_slider_value_and_updates_model(qtbot):
     control._sliders[0].setValue(5)
     assert scene.dims.selection.slice_indices[0] == 5
 
-    control._on_toggle_click()  # 2D -> 3D
+    control._editor.toggle()  # 2D -> 3D
     assert len(scene.dims.selection.displayed_axes) == 3
     assert control._toggle_button.text() == "Switch to 2D"
 
-    control._on_toggle_click()  # 3D -> 2D
+    control._editor.toggle()  # 3D -> 2D
     assert len(scene.dims.selection.displayed_axes) == 2
     assert control._toggle_button.text() == "Switch to 3D"
     # Regression guard: axis 0's slice value survives the round trip through
@@ -172,14 +172,14 @@ def test_toggling_twice_returns_to_the_starting_mode(qtbot):
     """
     _controller, scene = _make_controller_with_scene(dim="2d")
     control = _make_control(scene, qtbot)
-    start = tuple(control._displayed_axes)
+    start = tuple(control._editor.displayed_axes)
     start_label = control._toggle_button.text()
 
-    control._on_toggle_click()
-    assert tuple(control._displayed_axes) != start
+    control._editor.toggle()
+    assert tuple(control._editor.displayed_axes) != start
 
-    control._on_toggle_click()
-    assert tuple(control._displayed_axes) == start
+    control._editor.toggle()
+    assert tuple(control._editor.displayed_axes) == start
     assert control._toggle_button.text() == start_label
 
 

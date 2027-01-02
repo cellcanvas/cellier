@@ -9,7 +9,7 @@ from uuid import uuid4
 import traitlets
 from psygnal import Signal
 
-from cellier.gui._appearance_fields import VisualIdGroup
+from cellier.gui._appearance_fields import normalize_visual_ids
 from cellier.gui._loading import LOADING_TITLE, IndicatorState, LoadingIndicatorModel
 from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 _STATIC = Path(__file__).parent / "static"
 
 
-class AnywidgetLoadingIndicator(VisualIdGroup, CellierAnyWidget):
+class AnywidgetLoadingIndicator(CellierAnyWidget):
     """How far a multiscale visual's data has loaded.
 
     Mirrors ``QtLoadingIndicator``: a bar of target chunks resident over
@@ -66,9 +66,8 @@ class AnywidgetLoadingIndicator(VisualIdGroup, CellierAnyWidget):
     ) -> None:
         super().__init__(**kwargs)
         self.widget_id = uuid4()
-        self._init_visual_ids(visual_id)
         self._model = LoadingIndicatorModel(
-            self._visual_ids, initial or {}, self._show, levels
+            normalize_visual_ids(visual_id), initial or {}, self._show, levels
         )
         self._show(self._model.state)
 
@@ -83,6 +82,11 @@ class AnywidgetLoadingIndicator(VisualIdGroup, CellierAnyWidget):
     def state(self) -> IndicatorState:
         """What the indicator shows now."""
         return self._model.state
+
+    @property
+    def visual_ids(self) -> tuple[UUID, ...]:
+        """The visual ids this widget drives, always as a tuple."""
+        return self._model.visual_ids
 
     def close(self) -> None:
         """Unsubscribe from the bus and release the widget."""

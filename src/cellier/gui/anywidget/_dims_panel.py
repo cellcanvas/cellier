@@ -9,13 +9,6 @@ from uuid import uuid4
 import traitlets
 from psygnal import Signal
 
-from cellier.events import (
-    DimsChangedEvent,
-    DimsInteractionUpdateEvent,
-    DimsUpdateEvent,
-    SliderAxesChangedEvent,
-    SubscriptionSpec,
-)
 from cellier.gui._axis_values import (
     DiscreteAxisValues,
     coerce_axis_values,
@@ -23,10 +16,11 @@ from cellier.gui._axis_values import (
 )
 from cellier.gui._constants import DIMS_SLIDER_THROTTLE_MS
 from cellier.gui._dims import (
-    DisplayedAxesMemory,
+    DimsEditor,
     initial_slice_indices,
     scene_toggle_axes,
     thickness_axes,
+    toggle_label,
 )
 from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
@@ -35,6 +29,11 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from uuid import UUID
 
+    from cellier.events import (
+        DimsChangedEvent,
+        SliderAxesChangedEvent,
+        SubscriptionSpec,
+    )
     from cellier.gui._axis_values import AxisValues
     from cellier.scene.scene import Scene
 
@@ -106,10 +105,9 @@ class AnywidgetDimsPanel(CellierAnyWidget):
     # Incremented by the JS click handler; observed on the Python side.
     _clicks = traitlets.Int(0).tag(sync=True)
 
-    # Whether this panel holds a dims interaction scope: a slider is pressed
-    # in the browser.  A class default, because ``close`` reads it and
-    # ipywidgets closes a widget whose ``__init__`` raised.
-    _scope_open = False
+    # A class default, because ``close`` reads it and ipywidgets closes a
+    # widget whose ``__init__`` raised.
+    _editor: DimsEditor | None = None
 
     def __init__(
         self,
@@ -127,7 +125,6 @@ class AnywidgetDimsPanel(CellierAnyWidget):
         **kwargs,
     ) -> None:
         has_toggle = axes_2d is not None and axes_3d is not None
-        is_3d = len(displayed_axes) == 3
         coerced = coerce_axis_values(axis_values)
         slices = {str(k): float(v) for k, v in slice_indices.items()}
         # ``None`` gives every axis a box, as a panel built by hand expects.
@@ -149,21 +146,22 @@ class AnywidgetDimsPanel(CellierAnyWidget):
             displayed_axes=[int(a) for a in displayed_axes],
             slider_axes=None if slider_axes is None else [int(a) for a in slider_axes],
             has_toggle=has_toggle,
-            label=("Switch to 2D" if is_3d else "Switch to 3D") if has_toggle else "",
+            label=toggle_label(displayed_axes) if has_toggle else "",
             **kwargs,
         )
         self.widget_id = uuid4()
-        self._scene_id = scene_id
         self._axis_values = coerced
         self._applying = False
-        # What the toggle goes back to; ``None`` when there is no toggle.
-        self._axes_memory: DisplayedAxesMemory | None = None
-        if axes_2d is not None and axes_3d is not None:
-            self._axes_memory = DisplayedAxesMemory(axes_2d, axes_3d)
-            self._axes_memory.observe(displayed_axes)
-        # The displayed axes the model last reported while a toggle's emit was
-        # in flight, or ``None`` if it reported none; see ``_on_toggle_click``.
-        self._model_displayed_during_toggle: tuple[int, ...] | None = None
+        self._editor = DimsEditor(
+            scene_id,
+            [int(a) for a in displayed_axes],
+            (axes_2d, axes_3d) if has_toggle else None,
+            self.widget_id,
+            self.changed.emit,
+            self._show_positions,
+            self._show_displayed,
+            self._show_slider_axes,
+        )
 
         self.observe(self._on_slice_indices, names="slice_indices")
         self.observe(self._on_thickness, names="thickness")
@@ -213,18 +211,10 @@ class AnywidgetDimsPanel(CellierAnyWidget):
         return self
 
     def subscription_specs(self) -> list[SubscriptionSpec]:
-        return [
-            SubscriptionSpec(
-                event_type=DimsChangedEvent,
-                handler=self._on_dims_changed,
-                entity_id=self._scene_id,
-            ),
-            SubscriptionSpec(
-                event_type=SliderAxesChangedEvent,
-                handler=self._on_slider_axes_changed,
-                entity_id=self._scene_id,
-            ),
-        ]
+        """One dims and one slider-axes subscription, both by scene."""
+        return self._editor.subscription_specs(
+            self._on_dims_changed, self._on_slider_axes_changed
+        )
 
     def close(self) -> None:
         """Unsubscribe from the bus and release the widget.
@@ -234,7 +224,8 @@ class AnywidgetDimsPanel(CellierAnyWidget):
         ``ipywidgets`` holds every widget, and every widget's ``layout``, in a
         process-global table that only ``close()`` clears.
         """
-        self._end_scope()
+        if self._editor is not None:
+            self._editor.end_drag()
         self.closed.emit()
         close_aux_widgets(self)
         super().close()
@@ -244,43 +235,32 @@ class AnywidgetDimsPanel(CellierAnyWidget):
     # ------------------------------------------------------------------
 
     def _on_dims_changed(self, event: DimsChangedEvent) -> None:
-        selection = event.dims_state.selection
-        self._model_displayed_during_toggle = tuple(selection.displayed_axes)
-        # Slider values are skipped on our own echo: a drag has moved on
-        # since it sent them.  The positions ride on the event rather than on
-        # ``dims_state``: the render layer takes the region instead, but a
-        # slider that something else moved still has to resync.
-        if event.source_id != self.widget_id:
-            new_slices = dict(self.slice_indices)
-            for axis, value in event.slice_indices.items():
-                new_slices[str(axis)] = float(value)
-            self._set_field("slice_indices", new_slices)
-            model_thickness = getattr(selection, "thickness", None) or {}
-            self._set_field(
-                "thickness",
-                {
-                    str(axis): float(model_thickness.get(int(axis), 0.0))
-                    for axis in self.thickness_axes
-                },
-            )
-        # The displayed axes are applied even from our own echo: the event is
-        # the model's state, and applying it twice is harmless.
-        self._apply_displayed(tuple(selection.displayed_axes))
+        self._editor.on_changed(event)
 
     def _on_slider_axes_changed(self, event: SliderAxesChangedEvent) -> None:
-        self._set_field("slider_axes", [int(a) for a in event.slider_axes])
+        self._editor.on_slider_axes_changed(event)
 
-    def _apply_displayed(self, displayed_axes: tuple[int, ...]) -> None:
-        """Hide *displayed_axes*' sliders and label the toggle for the other mode.
+    def _show_positions(
+        self, positions: Mapping[int, float], thickness: Mapping[int, float]
+    ) -> None:
+        moved = {str(axis): float(value) for axis, value in positions.items()}
+        self._set_field("slice_indices", {**self.slice_indices, **moved})
+        self._set_field(
+            "thickness",
+            {
+                str(axis): float(thickness.get(int(axis), 0.0))
+                for axis in self.thickness_axes
+            },
+        )
 
-        Also records the set as the one the toggle returns to for its mode.
-        """
-        if self._axes_memory is not None:
-            self._axes_memory.observe(displayed_axes)
+    def _show_displayed(self, displayed_axes: tuple[int, ...]) -> None:
+        """Hide *displayed_axes*' sliders and label the toggle for the other mode."""
         self._set_field("displayed_axes", [int(a) for a in displayed_axes])
         if self.has_toggle:
-            is_3d = len(displayed_axes) == 3
-            self.label = "Switch to 2D" if is_3d else "Switch to 3D"
+            self.label = toggle_label(displayed_axes)
+
+    def _show_slider_axes(self, slider_axes: tuple[int, ...]) -> None:
+        self._set_field("slider_axes", [int(a) for a in slider_axes])
 
     def _set_field(self, name: str, value) -> None:
         self._applying = True
@@ -299,48 +279,13 @@ class AnywidgetDimsPanel(CellierAnyWidget):
         self.discrete_index = _discrete_positions(self._axis_values, self.slice_indices)
         if self._applying:
             return
-        old = change.get("old") or {}
-        # Only the axes that moved: ``update_slice_indices`` merges.
-        updates = {
-            int(axis): float(value)
-            for axis, value in (change.get("new") or {}).items()
-            if axis not in old or float(old[axis]) != float(value)
-        }
-        if not updates:
-            return
-        self.changed.emit(
-            DimsUpdateEvent(
-                source_id=self.widget_id,
-                scene_id=self._scene_id,
-                slice_indices=updates,
-                displayed_axes=None,
-                # A slider move is a scrub tick (interaction tracker 4.8).
-                interactive=True,
-            )
-        )
+        self._editor.set_positions(_changed_axes(change))
 
     def _on_thickness(self, change) -> None:
         """Submit the half-thicknesses a box in the browser changed."""
         if self._applying:
             return
-        old = change.get("old") or {}
-        # Only the axes that changed: the controller merges.
-        updates = {
-            int(axis): float(value)
-            for axis, value in (change.get("new") or {}).items()
-            if axis not in old or float(old[axis]) != float(value)
-        }
-        if not updates:
-            return
-        self.changed.emit(
-            DimsUpdateEvent(
-                source_id=self.widget_id,
-                scene_id=self._scene_id,
-                slice_indices=None,
-                displayed_axes=None,
-                thickness=updates,
-            )
-        )
+        self._editor.set_thickness(_changed_axes(change), interactive=False)
 
     def _on_custom_message(self, _widget, content, _buffers) -> None:
         """Handle the slider press and release messages from the browser.
@@ -363,7 +308,7 @@ class AnywidgetDimsPanel(CellierAnyWidget):
             return
         phase = content.get("phase")
         if phase == "begin":
-            self._begin_scope()
+            self._editor.begin_drag()
         elif phase == "end":
             final = {
                 str(axis): float(value)
@@ -373,7 +318,7 @@ class AnywidgetDimsPanel(CellierAnyWidget):
                 # Through the trait, so the observer submits what moved as an
                 # interactive tick and the browser's model agrees.
                 self.slice_indices = {**self.slice_indices, **final}
-            self._end_scope()
+            self._editor.end_drag()
 
     def _on_thickness_step(self, content: dict) -> None:
         """A thickness box was stepped: an interactive tick.
@@ -387,70 +332,11 @@ class AnywidgetDimsPanel(CellierAnyWidget):
             value = max(0.0, float(content["value"]))
         except (KeyError, TypeError, ValueError):
             return
-        self._applying = True
-        try:
-            self.thickness = {**self.thickness, str(axis): value}
-        finally:
-            self._applying = False
-        self.changed.emit(
-            DimsUpdateEvent(
-                source_id=self.widget_id,
-                scene_id=self._scene_id,
-                slice_indices=None,
-                displayed_axes=None,
-                interactive=True,
-                thickness={axis: value},
-            )
-        )
+        self._set_field("thickness", {**self.thickness, str(axis): value})
+        self._editor.set_thickness({axis: value}, interactive=True)
 
-    def _begin_scope(self) -> None:
-        if self._scope_open:
-            return
-        self._scope_open = True
-        self.changed.emit(
-            DimsInteractionUpdateEvent(
-                source_id=self.widget_id, scene_id=self._scene_id, phase="begin"
-            )
-        )
-
-    def _end_scope(self) -> None:
-        if not self._scope_open:
-            return
-        self._scope_open = False
-        self.changed.emit(
-            DimsInteractionUpdateEvent(
-                source_id=self.widget_id, scene_id=self._scene_id, phase="end"
-            )
-        )
-
-    def _on_toggle_click(self, change) -> None:
-        if self._axes_memory is None:
-            return
-        previous = tuple(int(a) for a in self.displayed_axes)
-        target_displayed = self._axes_memory.toggle_target(previous)
-
-        # Only ``displayed_axes`` is sent: every axis keeps its slice position
-        # in the model whatever is displayed.  The panel moves itself *before*
-        # the emit: the controller echoes the change stamped with our own
-        # source_id, and a handler downstream of the change can fail.
-        self._apply_displayed(tuple(target_displayed))
-        self._model_displayed_during_toggle = None
-        try:
-            self.changed.emit(
-                DimsUpdateEvent(
-                    source_id=self.widget_id,
-                    scene_id=self._scene_id,
-                    slice_indices=None,
-                    displayed_axes=tuple(target_displayed),
-                )
-            )
-        except Exception:
-            # Refused before the model changed (a composited axis cannot be
-            # displayed): go back.  Changed and then a later
-            # handler raised: keep what the model reported.
-            reported = self._model_displayed_during_toggle
-            self._apply_displayed(previous if reported is None else reported)
-            raise
+    def _on_toggle_click(self, _change) -> None:
+        self._editor.toggle()
 
     def _shown_value(self, axis: int, value: float) -> float:
         """The world value the slider for *axis* shows for position *value*."""
@@ -458,6 +344,16 @@ class AnywidgetDimsPanel(CellierAnyWidget):
         if isinstance(spec, DiscreteAxisValues):
             return spec.values[nearest_value_index(spec.values, value)]
         return value
+
+
+def _changed_axes(change: Mapping[str, Mapping[str, float]]) -> dict[int, float]:
+    """The entries of a per-axis dict trait that a change added or altered."""
+    old = change.get("old") or {}
+    return {
+        int(axis): float(value)
+        for axis, value in (change.get("new") or {}).items()
+        if axis not in old or float(old[axis]) != float(value)
+    }
 
 
 def _discrete_positions(

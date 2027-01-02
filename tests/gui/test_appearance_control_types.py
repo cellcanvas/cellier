@@ -348,7 +348,7 @@ def _drive_qt(widget, name, value):
         # The colour dialog is modal, so drive the two halves the dialog and
         # the alpha slider write, rather than opening it.
         widget._rgba = tuple(value)
-        widget._emit(widget._rgba)
+        widget._editor.edit(widget._rgba)
     else:  # pragma: no cover - the table above is closed
         raise AssertionError(name)
 

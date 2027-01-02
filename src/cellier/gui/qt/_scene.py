@@ -56,26 +56,30 @@ from qtpy.QtWidgets import (
 )
 from superqt import QLabeledDoubleSlider
 
-from cellier.events import (
-    DimsChangedEvent,
-    DimsInteractionUpdateEvent,
-    DimsUpdateEvent,
-    SliderAxesChangedEvent,
-    SubscriptionSpec,
-)
+from cellier._weak_callback import weak_callback
 from cellier.gui._axis_values import (
     DiscreteAxisValues,
     coerce_axis_values,
     nearest_value_index,
 )
 from cellier.gui._constants import DIMS_SLIDER_THROTTLE_MS
-from cellier.gui._dims import DisplayedAxesMemory, scene_toggle_axes, thickness_axes
+from cellier.gui._dims import (
+    DimsEditor,
+    scene_toggle_axes,
+    thickness_axes,
+    toggle_label,
+)
 from cellier.gui._dims import initial_slice_indices as seed_slice_indices
 from cellier.gui._image_controls import MIN_TRACK_WIDTH_PX
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
 
+    from cellier.events import (
+        DimsChangedEvent,
+        SliderAxesChangedEvent,
+        SubscriptionSpec,
+    )
     from cellier.gui._axis_values import AxisValues
 
 #: Decimals a thickness box shows on a discrete axis, which has no
@@ -349,23 +353,22 @@ class QtDimsControl:
     ) -> None:
         # ── Cellier layer ────────────────────────────────────────────────────
         self.widget_id = uuid4()
-        self._scene_id = scene_id
+        self._editor = DimsEditor(
+            scene_id,
+            initial_displayed_axes,
+            (axes_2d, axes_3d) if axes_2d is not None and axes_3d is not None else None,
+            self.widget_id,
+            self.changed.emit,
+            self._show_positions,
+            self._show_displayed,
+            self._show_slider_axes,
+        )
         self._slider_axes: tuple[int, ...] | None = (
             None if slider_axes is None else tuple(slider_axes)
         )
         # Axes moved since the last submit; only these are sent, because
         # ``update_slice_indices`` merges.
         self._dirty_axes: set[int] = set()
-        # The displayed axes the model last reported while a toggle's emit was
-        # in flight, or ``None`` if it reported none.  Decides whether a
-        # raising toggle rolls the control back.
-        self._model_displayed_during_toggle: tuple[int, ...] | None = None
-        # What the toggle goes back to; ``None`` when there is no toggle.
-        self._axes_memory: DisplayedAxesMemory | None = None
-        if axes_2d is not None and axes_3d is not None:
-            self._axes_memory = DisplayedAxesMemory(axes_2d, axes_3d)
-            self._axes_memory.observe(initial_displayed_axes)
-
         # Single-shot QTimer for rate-limiting rapid slider moves.
         # Fires at most once per interval; a dirty flag ensures the final
         # position is always submitted even if it landed between ticks.
@@ -376,9 +379,13 @@ class QtDimsControl:
         )
         self._rate_limit_timer.timeout.connect(self._on_rate_limit_tick)
         self._slider_dirty = False
-        # Whether this control holds a dims interaction scope: a slider is
-        # pressed.  One flag for all sliders; a user presses one at a time.
-        self._scope_open = False
+
+        # The sliders' slots are lambdas that bind their axis.  Qt holds a
+        # lambda strongly and out of the garbage collector's sight, so one
+        # that held this control would keep it for good.
+        self._slider_changed = weak_callback(self._on_slider_changed)
+        self._discrete_slider_changed = weak_callback(self._on_discrete_slider_changed)
+        self._thickness_changed = weak_callback(self._on_thickness_changed)
 
         # ── Qt seam 1: build container and sliders ───────────────────────────
         self._container = QWidget(parent)
@@ -397,7 +404,6 @@ class QtDimsControl:
         self._readouts: dict[int, QLabel] = {}
         # The half-thickness box of each axis that has one.
         self._thickness_boxes: dict[int, QDoubleSpinBox] = {}
-        self._displayed_axes: tuple[int, ...] = initial_displayed_axes
         _initial = initial_slice_indices or {}
         _thickness = initial_thickness or {}
         _thickness_axes = (
@@ -431,9 +437,9 @@ class QtDimsControl:
                 sld.setPageStep(spec.step_size)
                 # Capture `axis` by value in the default-argument closure.
                 sld.valueChanged.connect(
-                    lambda value, ax=axis: self._on_slider_changed(ax, value)
+                    lambda value, ax=axis, slot=self._slider_changed: slot(ax, value)
                 )
-                sld.sliderPressed.connect(self._on_slider_pressed)
+                sld.sliderPressed.connect(self._editor.begin_drag)
                 sld.sliderReleased.connect(self._on_slider_released)
                 # The inner slider holds keyboard focus; see the filter.
                 sld.findChild(QSlider).installEventFilter(_ContinuousSliderKeys(sld))
@@ -455,12 +461,9 @@ class QtDimsControl:
             self._rows[axis] = row
 
         self._toggle_button: QPushButton | None = None
-        if axes_2d is not None and axes_3d is not None:
-            is_3d = len(initial_displayed_axes) == 3
-            self._toggle_button = QPushButton(
-                "Switch to 2D" if is_3d else "Switch to 3D"
-            )
-            self._toggle_button.clicked.connect(self._on_toggle_click)
+        if self._editor.has_toggle:
+            self._toggle_button = QPushButton(toggle_label(initial_displayed_axes))
+            self._toggle_button.clicked.connect(self._editor.toggle)
             layout.addRow(self._toggle_button)
 
         self._update_visibility(initial_displayed_axes)
@@ -505,7 +508,7 @@ class QtDimsControl:
 
         A scope still open (a control closed mid-drag) is ended first.
         """
-        self._end_scope()
+        self._editor.end_drag()
         self.closed.emit()
 
     def subscription_specs(self) -> list[SubscriptionSpec]:
@@ -516,47 +519,39 @@ class QtDimsControl:
 
         Pass the result to ``CellierController.connect_widget``.
         """
-        return [
-            SubscriptionSpec(
-                event_type=DimsChangedEvent,
-                handler=self._on_dims_changed,
-                entity_id=self._scene_id,
-            ),
-            SubscriptionSpec(
-                event_type=SliderAxesChangedEvent,
-                handler=self._on_slider_axes_changed,
-                entity_id=self._scene_id,
-            ),
-        ]
+        return self._editor.subscription_specs(
+            self._on_dims_changed, self._on_slider_axes_changed
+        )
 
     # ── Cellier layer: model → widget ────────────────────────────────────────
 
-    def _on_dims_changed(self, event) -> None:
-        sel = event.dims_state.selection
-        self._model_displayed_during_toggle = tuple(sel.displayed_axes)
-
-        # Slider values are skipped on our own echo: a drag has moved on
-        # since it sent them.  The positions ride on the event rather than on
-        # ``dims_state``: the render layer takes the region instead, but a
-        # slider that something else moved still has to resync.
-        if event.source_id != self.widget_id:
-            for axis in self._sliders:
-                value = event.slice_indices.get(axis)
-                if value is not None:
-                    self._set_value(axis, value)
-            thickness = getattr(sel, "thickness", None) or {}
-            for axis, box in self._thickness_boxes.items():
-                box.blockSignals(True)
-                box.setValue(float(thickness.get(axis, 0.0)))
-                box.blockSignals(False)
-
-        # The displayed axes are applied even from our own echo: the event is
-        # the model's state, and applying it twice is harmless.
-        self._apply_displayed(tuple(sel.displayed_axes))
+    def _on_dims_changed(self, event: DimsChangedEvent) -> None:
+        self._editor.on_changed(event)
 
     def _on_slider_axes_changed(self, event: SliderAxesChangedEvent) -> None:
-        self._slider_axes = tuple(event.slider_axes)
-        self._update_visibility(self._displayed_axes)
+        self._editor.on_slider_axes_changed(event)
+
+    def _show_positions(
+        self, positions: Mapping[int, float], thickness: Mapping[int, float]
+    ) -> None:
+        for axis in self._sliders:
+            value = positions.get(axis)
+            if value is not None:
+                self._set_value(axis, value)
+        for axis, box in self._thickness_boxes.items():
+            box.blockSignals(True)
+            box.setValue(float(thickness.get(axis, 0.0)))
+            box.blockSignals(False)
+
+    def _show_displayed(self, displayed_axes: tuple[int, ...]) -> None:
+        """Hide *displayed_axes*' sliders and label the toggle for the other mode."""
+        self._update_visibility(displayed_axes)
+        if self._toggle_button is not None:
+            self._toggle_button.setText(toggle_label(displayed_axes))
+
+    def _show_slider_axes(self, slider_axes: tuple[int, ...]) -> None:
+        self._slider_axes = slider_axes
+        self._update_visibility(self._editor.displayed_axes)
 
     # ── Cellier layer: widget → model ────────────────────────────────────────
 
@@ -566,22 +561,6 @@ class QtDimsControl:
         if not self._rate_limit_timer.isActive():
             self._submit_slider_values()
             self._rate_limit_timer.start()
-
-    def _on_slider_pressed(self) -> None:
-        """Open a dims interaction scope: the scrub can then end on release.
-
-        The press can come after the first tick (a press on a superqt slider
-        nudges the value first, and a groove click jumps before it presses).
-        Nothing depends on the order: slider ticks are interactive anyway.
-        """
-        if self._scope_open:
-            return
-        self._scope_open = True
-        self.changed.emit(
-            DimsInteractionUpdateEvent(
-                source_id=self.widget_id, scene_id=self._scene_id, phase="begin"
-            )
-        )
 
     def _on_slider_released(self) -> None:
         """Flush the throttle, then close the scope.
@@ -594,17 +573,7 @@ class QtDimsControl:
         if self._slider_dirty:
             self._rate_limit_timer.stop()
             self._submit_slider_values()
-        self._end_scope()
-
-    def _end_scope(self) -> None:
-        if not self._scope_open:
-            return
-        self._scope_open = False
-        self.changed.emit(
-            DimsInteractionUpdateEvent(
-                source_id=self.widget_id, scene_id=self._scene_id, phase="end"
-            )
-        )
+        self._editor.end_drag()
 
     def _on_rate_limit_tick(self) -> None:
         if self._slider_dirty:
@@ -616,18 +585,7 @@ class QtDimsControl:
         self._slider_dirty = False
         updates = {axis: self._world_value(axis) for axis in sorted(self._dirty_axes)}
         self._dirty_axes.clear()
-        if not updates:
-            return
-        self.changed.emit(
-            DimsUpdateEvent(
-                source_id=self.widget_id,
-                scene_id=self._scene_id,
-                slice_indices=updates,
-                displayed_axes=None,
-                # A slider move is a scrub tick (interaction tracker 4.8).
-                interactive=True,
-            )
-        )
+        self._editor.set_positions(updates)
 
     # ── Thickness ────────────────────────────────────────────────────────────
 
@@ -652,67 +610,19 @@ class QtDimsControl:
             "Half-thickness of the slice along this axis, in world units. 0 is a plane."
         )
         box.valueChanged.connect(
-            lambda value, ax=axis: self._on_thickness_changed(ax, value)
+            lambda value, ax=axis, slot=self._thickness_changed: slot(ax, value)
         )
         row_layout.addWidget(QLabel("+/-"))
         row_layout.addWidget(box)
         self._thickness_boxes[axis] = box
 
     def _on_thickness_changed(self, axis: int, value: float) -> None:
+        # A step (arrow, wheel, spinner) is a tick of a drag; a typed value is
+        # a jump.
         box = self._thickness_boxes.get(axis)
-        self.changed.emit(
-            DimsUpdateEvent(
-                source_id=self.widget_id,
-                scene_id=self._scene_id,
-                slice_indices=None,
-                displayed_axes=None,
-                # A step (arrow, wheel, spinner) is a tick of a drag; a typed
-                # value is a jump.
-                interactive=bool(getattr(box, "stepping", False)),
-                thickness={axis: float(value)},
-            )
+        self._editor.set_thickness(
+            {axis: float(value)}, interactive=bool(getattr(box, "stepping", False))
         )
-
-    def _on_toggle_click(self) -> None:
-        if self._axes_memory is None:
-            return
-        previous = tuple(self._displayed_axes)
-        target_displayed = self._axes_memory.toggle_target(previous)
-
-        # Only ``displayed_axes`` is sent: every axis keeps its slice position
-        # in the model whatever is displayed, so there is nothing to restore.
-        # The control moves itself *before* the emit so it stays honest when a
-        # handler downstream of the change fails.
-        self._apply_displayed(tuple(target_displayed))
-        self._model_displayed_during_toggle = None
-        try:
-            self.changed.emit(
-                DimsUpdateEvent(
-                    source_id=self.widget_id,
-                    scene_id=self._scene_id,
-                    slice_indices=None,
-                    displayed_axes=tuple(target_displayed),
-                )
-            )
-        except Exception:
-            # Refused before the model changed (a composited axis cannot be
-            # displayed): go back.  Changed and then a later
-            # handler raised: keep what the model reported.
-            reported = self._model_displayed_during_toggle
-            self._apply_displayed(previous if reported is None else reported)
-            raise
-
-    def _apply_displayed(self, displayed_axes: tuple[int, ...]) -> None:
-        """Hide *displayed_axes*' sliders and label the toggle for the other mode.
-
-        Also records the set as the one the toggle returns to for its mode.
-        """
-        if self._axes_memory is not None:
-            self._axes_memory.observe(displayed_axes)
-        self._update_visibility(displayed_axes)
-        if self._toggle_button is not None:
-            is_3d = len(displayed_axes) == 3
-            self._toggle_button.setText("Switch to 2D" if is_3d else "Switch to 3D")
 
     # ── Discrete axes ────────────────────────────────────────────────────────
 
@@ -739,9 +649,9 @@ class QtDimsControl:
         readout.setMinimumWidth(40)
 
         sld.valueChanged.connect(
-            lambda _position, ax=axis: self._on_discrete_slider_changed(ax)
+            lambda _position, ax=axis, slot=self._discrete_slider_changed: slot(ax)
         )
-        sld.sliderPressed.connect(self._on_slider_pressed)
+        sld.sliderPressed.connect(self._editor.begin_drag)
         sld.sliderReleased.connect(self._on_slider_released)
         row_layout.addWidget(sld, stretch=1)
         row_layout.addWidget(readout)
@@ -792,7 +702,6 @@ class QtDimsControl:
     # ── Visibility helper ────────────────────────────────────────────────────
 
     def _update_visibility(self, displayed_axes: tuple[int, ...]) -> None:
-        self._displayed_axes = tuple(displayed_axes)
         layout: QFormLayout = self._container.layout()
         for axis, row in self._rows.items():
             visible = axis not in displayed_axes and (

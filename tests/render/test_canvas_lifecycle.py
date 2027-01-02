@@ -1,8 +1,8 @@
 """Tests for canvas teardown: ``CanvasView.close`` and its callers.
 
 A render canvas is a parentless widget owned by the GUI backend, so it is not
-reclaimed by dropping Python references -- through its draw callback and event
-filter it pins the ``CanvasView``, the ``WgpuRenderer``, and everything they
+reclaimed by dropping Python references -- through its draw callback and
+listener it pins the ``CanvasView``, the ``WgpuRenderer``, and everything they
 reach.  Only ``close()`` breaks that chain.  These tests pin the release down
 with weak references, because a regression here is invisible (nothing fails --
 the suite just accumulates live canvases and slows down until CI dies).
@@ -200,3 +200,30 @@ def test_close_releases_the_renderer_when_qt_destroyed_the_window_first(qtbot):
     gc.collect()
 
     assert renderer_ref() is None
+
+
+@pytest.mark.parametrize("gui", ["qt", "anywidget"])
+def test_close_silences_the_canvas(qtbot, gui):
+    """A toolkit may keep a closed canvas; it must not hold or call the view."""
+    pytest.importorskip("anywidget")
+    from cellier.render._canvas_listener import SILENT_LISTENER
+
+    controller = CellierController(gui=gui)
+    scene = controller.add_scene(
+        displayed_axes=("y", "x"),
+        coordinate_system=world_coordinate_system(spatial_axes("y", "x"), name="world"),
+        name="main",
+        render_modes={"2d"},
+    )
+    controller.add_canvas(scene.id)
+    view = _only_canvas_view(controller)
+    canvas, view_ref = view.widget, weakref.ref(view)
+    assert canvas.listener is not SILENT_LISTENER
+
+    controller.close()
+    del controller, view
+    gc.collect()
+
+    # The canvas is still held here.
+    assert canvas.listener is SILENT_LISTENER
+    assert view_ref() is None

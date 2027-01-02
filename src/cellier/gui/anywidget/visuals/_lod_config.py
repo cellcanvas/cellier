@@ -9,7 +9,7 @@ from uuid import uuid4
 import traitlets
 from psygnal import Signal
 
-from cellier.gui._appearance_fields import VisualIdGroup
+from cellier.gui._appearance_fields import normalize_visual_ids
 from cellier.gui._lod import LOD_CONFIG_TITLE, LodConfigEditor, lod_config_fields
 from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 _STATIC = Path(__file__).parent / "static"
 
 
-class AnywidgetLodConfigControls(VisualIdGroup, CellierAnyWidget):
+class AnywidgetLodConfigControls(CellierAnyWidget):
     """The level-of-detail settings of a multiscale mesh.
 
     The notebook counterpart of `cellier.gui.qt.visuals.QtLodConfigControls`: one
@@ -70,9 +70,12 @@ class AnywidgetLodConfigControls(VisualIdGroup, CellierAnyWidget):
             fields=[field._asdict() for field in lod_config_fields()], **kwargs
         )
         self.widget_id = uuid4()
-        self._init_visual_ids(visual_id)
         self._editor = LodConfigEditor(
-            self._visual_ids, lod, self.widget_id, self.changed.emit, self._show
+            normalize_visual_ids(visual_id),
+            lod,
+            self.widget_id,
+            self.changed.emit,
+            self._show,
         )
         self._show(dict(lod), "")
         self.observe(self._on_edit, names="edit")
@@ -83,6 +86,11 @@ class AnywidgetLodConfigControls(VisualIdGroup, CellierAnyWidget):
     def widget(self) -> AnywidgetLodConfigControls:
         """An ``AnyWidget`` is itself the embeddable element."""
         return self
+
+    @property
+    def visual_ids(self) -> tuple[UUID, ...]:
+        """The visual ids this widget drives, always as a tuple."""
+        return self._editor.visual_ids
 
     def close(self) -> None:
         """Unsubscribe from the bus and release the widget."""

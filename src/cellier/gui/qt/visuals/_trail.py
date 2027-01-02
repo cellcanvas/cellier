@@ -7,20 +7,22 @@ from uuid import uuid4
 
 from psygnal import Signal
 
-from cellier.events import SubscriptionSpec, TrailChangedEvent, TrailUpdateEvent
-from cellier.gui._appearance_fields import VisualIdGroup
+from cellier._weak_callback import weak_callback
+from cellier.gui._appearance_fields import normalize_visual_ids
 from cellier.gui._trail import (
     TRAIL_LABELS,
     TRAIL_TITLE,
     TRAIL_TOOLTIPS,
-    edited_window,
+    TrailEditor,
     enabled_label,
 )
-from cellier.visuals._graph_memory import TrailConfig
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from uuid import UUID
+
+    from cellier.events import SubscriptionSpec, TrailChangedEvent
+    from cellier.visuals._graph_memory import TrailConfig
 
 #: Upper bound on a window's extent.  World units are dataset-specific -- a
 #: timelapse in seconds runs into the thousands -- so the bound only has to
@@ -28,7 +30,7 @@ if TYPE_CHECKING:
 _MAXIMUM_EXTENT = 1.0e9
 
 
-class QtTrailControls(VisualIdGroup):
+class QtTrailControls:
     """Trail-window controls for one or more data axes of a graph visual.
 
     Each offered axis gets a block of four controls: whether the axis has a
@@ -79,27 +81,28 @@ class QtTrailControls(VisualIdGroup):
         from cellier.gui.qt.visuals._chrome import labelled_row, titled_group
 
         self.widget_id = uuid4()
-        self._init_visual_ids(visual_id)
-        self._axes = tuple(int(axis) for axis, _label in axes)
-        if not self._axes:
+        if not axes:
             raise ValueError("QtTrailControls needs at least one axis to offer.")
-
-        # The window each axis last had.  Kept while the axis is switched off,
-        # so switching it back on restores what it was.
-        self._windows: dict[int, TrailConfig] = {}
-        self._enabled: dict[int, bool] = {}
+        self._editor = TrailEditor(
+            normalize_visual_ids(visual_id),
+            [axis for axis, _label in axes],
+            trail,
+            self.widget_id,
+            self.changed.emit,
+            self._show_all,
+        )
         self._controls: dict[int, dict[str, object]] = {}
 
         self._container = QWidget(parent)
         layout = QVBoxLayout(self._container)
         layout.setContentsMargins(0, 0, 0, 0)
 
+        # The slots below are lambdas.  They do not hold this control: Qt would
+        # keep it for good.
+        edit = self._editor.edit
+        on_enabled = weak_callback(self._on_enabled)
         for axis, label in axes:
             axis = int(axis)
-            window = trail.get(axis)
-            self._windows[axis] = (window or TrailConfig()).model_copy()
-            self._enabled[axis] = window is not None
-
             enabled = QCheckBox(enabled_label(label))
             enabled.setToolTip(TRAIL_TOOLTIPS["enabled"])
             before = self._extent_spin(TRAIL_TOOLTIPS["before"])
@@ -120,14 +123,14 @@ class QtTrailControls(VisualIdGroup):
             }
             self._show(axis)
 
-            enabled.toggled.connect(lambda on, a=axis: self._on_enabled(a, on))
+            enabled.toggled.connect(lambda on, a=axis: on_enabled(a, on))
             before.valueChanged.connect(
-                lambda value, a=axis: self._on_field(a, "before", float(value))
+                lambda value, a=axis: edit(a, before=float(value))
             )
             after.valueChanged.connect(
-                lambda value, a=axis: self._on_field(a, "after", float(value))
+                lambda value, a=axis: edit(a, after=float(value))
             )
-            fade.toggled.connect(lambda on, a=axis: self._on_field(a, "fade", bool(on)))
+            fade.toggled.connect(lambda on, a=axis: edit(a, fade=bool(on)))
 
         self._group = titled_group(
             self.DEFAULT_TITLE if title is None else title, self._container, parent
@@ -152,15 +155,20 @@ class QtTrailControls(VisualIdGroup):
         Named to match ``AnywidgetTrailControls``, whose ``axes`` is a synced
         trait describing the same thing for the browser.
         """
-        return self._axes
+        return self._editor.axes
 
     def is_enabled(self, axis: int) -> bool:
         """Whether *axis* currently has a window."""
-        return self._enabled[axis]
+        return self._editor.is_enabled(axis)
 
     def window(self, axis: int) -> TrailConfig:
         """The window *axis* has, or last had before it was switched off."""
-        return self._windows[axis].model_copy()
+        return self._editor.window(axis)
+
+    @property
+    def visual_ids(self) -> tuple[UUID, ...]:
+        """The visual ids this widget drives, always as a tuple."""
+        return self._editor.visual_ids
 
     def close(self) -> None:
         """Emit ``closed`` to trigger bus unsubscription via the controller."""
@@ -168,44 +176,18 @@ class QtTrailControls(VisualIdGroup):
 
     def subscription_specs(self) -> list[SubscriptionSpec]:
         """One ``TrailChangedEvent`` subscription per driven visual."""
-        return self._group_specs(TrailChangedEvent, self._on_trail_changed)
+        return self._editor.subscription_specs(self._on_trail_changed)
 
     # ── model -> widget ──────────────────────────────────────────────────────
 
     def _on_trail_changed(self, event: TrailChangedEvent) -> None:
-        if event.source_id == self.widget_id:
-            return  # echo from our own change; ignore
-        for axis in self._axes:
-            window = event.trail.get(axis)
-            if window is not None:
-                self._windows[axis] = window.model_copy()
-            self._enabled[axis] = window is not None
-            self._show(axis)
+        self._editor.on_changed(event)
 
     # ── widget -> model ──────────────────────────────────────────────────────
 
     def _on_enabled(self, axis: int, on: bool) -> None:
-        self._enabled[axis] = bool(on)
         self._set_inputs_enabled(axis, on)
-        self._emit(axis, self._windows[axis] if on else None)
-
-    def _on_field(self, axis: int, field: str, value) -> None:
-        self._windows[axis] = edited_window(self._windows[axis], field, value)
-        if self._enabled[axis]:
-            self._emit(axis, self._windows[axis])
-
-    def _emit(self, axis: int, window: TrailConfig | None) -> None:
-        for visual_id in self._visual_ids:
-            # A copy per visual: the controller wires handlers to the config
-            # object it adopts, so visuals must never share one.
-            self.changed.emit(
-                TrailUpdateEvent(
-                    source_id=self.widget_id,
-                    visual_id=visual_id,
-                    axis=axis,
-                    config=None if window is None else window.model_copy(),
-                )
-            )
+        self._editor.edit(axis, enabled=bool(on))
 
     # ── Qt plumbing ──────────────────────────────────────────────────────────
 
@@ -223,16 +205,14 @@ class QtTrailControls(VisualIdGroup):
         spin.setToolTip(tooltip)
         return spin
 
+    def _show_all(self) -> None:
+        for axis in self._editor.axes:
+            self._show(axis)
+
     def _show(self, axis: int) -> None:
         """Push *axis*'s window and on/off state into its controls, silently."""
         controls = self._controls[axis]
-        window = self._windows[axis]
-        values = {
-            "enabled": self._enabled[axis],
-            "before": window.before,
-            "after": window.after,
-            "fade": window.fade,
-        }
+        values = self._editor.state(axis)
         for name, control in controls.items():
             control.blockSignals(True)
             try:
@@ -242,7 +222,7 @@ class QtTrailControls(VisualIdGroup):
                     control.setValue(float(values[name]))
             finally:
                 control.blockSignals(False)
-        self._set_inputs_enabled(axis, self._enabled[axis])
+        self._set_inputs_enabled(axis, values["enabled"])
 
     def _set_inputs_enabled(self, axis: int, on: bool) -> None:
         for name in ("before", "after", "fade"):

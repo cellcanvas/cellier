@@ -7,7 +7,8 @@ from uuid import uuid4
 
 from psygnal import Signal
 
-from cellier.gui._appearance_fields import VisualIdGroup
+from cellier._weak_callback import weak_callback
+from cellier.gui._appearance_fields import normalize_visual_ids
 from cellier.gui._gaussian_splat_controls import (
     GAUSSIAN_SPLAT_TITLE,
     GaussianSplatControlsModel,
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
     from cellier.events import SubscriptionSpec
 
 
-class QtGaussianSplatControls(VisualIdGroup):
+class QtGaussianSplatControls:
     """Every setting of a Gaussian splat visual, in one control.
 
     The shared settings, a group per channel, the "Fit to current view"
@@ -74,9 +75,8 @@ class QtGaussianSplatControls(VisualIdGroup):
         from cellier.gui.qt.visuals._chrome import titled_group
 
         self.widget_id = uuid4()
-        self._init_visual_ids(visual_id)
         self._editor = GaussianSplatEditor(
-            self._visual_ids,
+            normalize_visual_ids(visual_id),
             model,
             self.widget_id,
             self.changed.emit,
@@ -126,6 +126,11 @@ class QtGaussianSplatControls(VisualIdGroup):
         """Whether a row is shown."""
         return row in self._inputs and not self._inputs[row].isHidden()
 
+    @property
+    def visual_ids(self) -> tuple[UUID, ...]:
+        """The visual ids this widget drives, always as a tuple."""
+        return self._editor.visual_ids
+
     def close(self) -> None:
         """Emit ``closed`` to trigger bus unsubscription via the controller."""
         self.closed.emit()
@@ -164,11 +169,15 @@ class QtGaussianSplatControls(VisualIdGroup):
             widget.setParent(None)
             widget.deleteLater()
         self._inputs, self._appliers, self._forms = {}, {}, {}
+        # The slots are lambdas that hold the editor weakly: Qt keeps a lambda
+        # out of the garbage collector's sight, and through the editor it
+        # would keep this control for good.
+        edit = weak_callback(self._editor.edit)
         section, form = None, None
         for row in rows:
             if row.kind == "button":
                 button = QPushButton(row.label)
-                button.clicked.connect(lambda _=False, r=row.id: self._editor.edit(r))
+                button.clicked.connect(lambda _=False, r=row.id: edit(r))
                 button.setToolTip(row.tooltip)
                 self._body.addWidget(button)
                 self._inputs[row.id] = button
@@ -181,7 +190,7 @@ class QtGaussianSplatControls(VisualIdGroup):
                 form = QFormLayout(box)
                 form.setContentsMargins(*((8, 4, 8, 4) if section else (0, 0, 0, 0)))
                 self._body.addWidget(box)
-            control, apply = _control(row, self._editor.edit)
+            control, apply = _control(row, edit)
             self._inputs[row.id] = control
             self._appliers[row.id] = apply
             self._forms[row.id] = form

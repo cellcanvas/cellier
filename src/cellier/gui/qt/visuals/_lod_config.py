@@ -7,7 +7,8 @@ from uuid import uuid4
 
 from psygnal import Signal
 
-from cellier.gui._appearance_fields import VisualIdGroup
+from cellier._weak_callback import weak_callback
+from cellier.gui._appearance_fields import normalize_visual_ids
 from cellier.gui._lod import LOD_CONFIG_TITLE, LodConfigEditor, lod_config_fields
 
 if TYPE_CHECKING:
@@ -17,7 +18,7 @@ if TYPE_CHECKING:
     from cellier.events import SubscriptionSpec
 
 
-class QtLodConfigControls(VisualIdGroup):
+class QtLodConfigControls:
     """The level-of-detail settings of a multiscale mesh.
 
     One row per ``GeometryLodConfig`` setting: what a dims scrub loads, what
@@ -64,7 +65,6 @@ class QtLodConfigControls(VisualIdGroup):
         from cellier.gui.qt.visuals._chrome import titled_group
 
         self.widget_id = uuid4()
-        self._init_visual_ids(visual_id)
 
         content = QWidget(parent)
         column = QVBoxLayout(content)
@@ -72,12 +72,23 @@ class QtLodConfigControls(VisualIdGroup):
         form = QFormLayout()
         column.addLayout(form)
 
+        self._editor = LodConfigEditor(
+            normalize_visual_ids(visual_id),
+            lod,
+            self.widget_id,
+            self.changed.emit,
+            self._show,
+        )
+        # The slots are lambdas that hold the editor weakly: Qt keeps a lambda
+        # out of the garbage collector's sight, and through the editor it
+        # would keep this control for good.
+        edit = weak_callback(self._editor.edit)
         self._inputs: dict[str, Any] = {}
         for field in lod_config_fields():
             name = field.name
             widget = QComboBox(content)
             widget.addItems(list(field.choices))
-            widget.currentTextChanged.connect(lambda v, n=name: self._editor.edit(n, v))
+            widget.currentTextChanged.connect(lambda v, n=name: edit(n, v))
             self._inputs[name] = widget
             form.addRow(field.label, widget)
             widget.setToolTip(field.tooltip)
@@ -91,9 +102,6 @@ class QtLodConfigControls(VisualIdGroup):
 
         self._group = titled_group(
             self.DEFAULT_TITLE if title is None else title, content, parent
-        )
-        self._editor = LodConfigEditor(
-            self._visual_ids, lod, self.widget_id, self.changed.emit, self._show
         )
         self._show(dict(lod), "")
 
@@ -117,6 +125,11 @@ class QtLodConfigControls(VisualIdGroup):
     def input(self, field: str):
         """The control for one field (for tests and scripting)."""
         return self._inputs[field]
+
+    @property
+    def visual_ids(self) -> tuple[UUID, ...]:
+        """The visual ids this widget drives, always as a tuple."""
+        return self._editor.visual_ids
 
     def close(self) -> None:
         """Emit ``closed`` to trigger bus unsubscription via the controller."""

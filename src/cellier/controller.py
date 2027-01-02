@@ -258,6 +258,7 @@ from cellier.viewer_model import DataManager, ViewerModel
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
+    from cellier.gui._constants import GuiName
     from cellier.paint import AbstractPaintController
     from cellier.transform import AxisRef, BaseTransform, Plane
     from cellier.visuals._base_visual import BaseVisual, VisualOutline
@@ -1315,7 +1316,7 @@ class CellierController:
         self,
         widget_parent: object | None = None,
         render_config: RenderManagerConfig | None = None,
-        gui: Literal["qt", "anywidget", "offscreen"] = "qt",
+        gui: GuiName = "qt",
     ) -> None:
         # gui selects the render canvas toolkit ("qt", "anywidget" or
         # "offscreen"); threaded
@@ -1727,7 +1728,7 @@ class CellierController:
         widget_parent: QWidget | None = None,
         render_config: RenderManagerConfig | None = None,
         *,
-        gui: Literal["qt", "anywidget", "offscreen"] = "qt",
+        gui: GuiName = "qt",
     ) -> CellierController:
         """Construct a controller from a serialized ViewerModel.
 
@@ -1800,7 +1801,7 @@ class CellierController:
         widget_parent: QWidget | None = None,
         render_config: RenderManagerConfig | None = None,
         *,
-        gui: Literal["qt", "anywidget", "offscreen"] = "qt",
+        gui: GuiName = "qt",
     ) -> CellierController:
         """Deserialize a ViewerModel from disk and construct a controller.
 

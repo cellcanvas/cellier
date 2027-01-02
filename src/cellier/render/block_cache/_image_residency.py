@@ -33,8 +33,8 @@ from uuid import uuid4
 
 import numpy as np
 
+from cellier._weak_callback import weak_callback
 from cellier.data.image._image_requests import ChunkRequest
-from cellier.render._gpu_lifetime import weak_callback
 from cellier.render._level_mapping import level_to_data
 from cellier.render.block_cache._tile_manager_2d import BlockKey2D
 from cellier.render.block_cache._tile_manager_2d import TileSlot as TileSlot2D

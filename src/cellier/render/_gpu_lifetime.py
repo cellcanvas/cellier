@@ -7,8 +7,8 @@ each) alive past their use:
   owns (the residency's ``on_write``, a slot's data-ready listener).  Held
   strongly, each is a reference cycle, so a visual dropped without ``close()``
   lives until the cyclic garbage collector runs -- which a 1 GiB array does
-  little to trigger, as it is a single allocation.  `weak_callback`
-  holds the instance weakly instead.
+  little to trigger, as it is a single allocation.
+  `cellier._weak_callback.weak_callback` holds the instance weakly instead.
 * **pygfx's bind-group cache.**  pygfx keeps bind groups in a process-global
   LRU (128 entries) that holds them strongly, and a bind group keeps its
   textures alive in wgpu.  A closed visual's textures therefore kept their GPU
@@ -18,9 +18,7 @@ each) alive past their use:
 
 from __future__ import annotations
 
-import inspect
-import weakref
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING
 
 import wgpu
 from pygfx.renderers.wgpu.engine.update import ensure_wgpu_object
@@ -28,32 +26,6 @@ from pygfx.resources._base import resource_update_registry
 
 if TYPE_CHECKING:
     import pygfx as gfx
-
-
-def weak_callback(fn: Callable | None, dead_result: Any = None) -> Callable | None:
-    """*fn*, holding its instance weakly when it is a bound method.
-
-    Parameters
-    ----------
-    fn : Callable or None
-        The callback.  Anything but a bound method is returned unchanged.
-    dead_result : Any
-        What the callback returns once its instance has been collected.
-
-    Returns
-    -------
-    callback : Callable or None
-        Calls *fn* while its instance lives, and returns *dead_result* after.
-    """
-    if fn is None or not inspect.ismethod(fn):
-        return fn
-    ref = weakref.WeakMethod(fn)
-
-    def call(*args: Any) -> Any:
-        method = ref()
-        return dead_result if method is None else method(*args)
-
-    return call
 
 
 def destroy_textures(*textures: gfx.Texture | None) -> None:

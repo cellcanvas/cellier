@@ -88,7 +88,7 @@ async def test_the_toggle_emits_no_slice_indices(gui):
     panel.changed.connect(emitted.append)
 
     if gui == "qt":
-        panel._on_toggle_click()
+        panel._editor.toggle()
     else:
         panel._clicks += 1
 
@@ -109,13 +109,13 @@ def test_a_refused_toggle_leaves_the_widget_on_its_previous_mode(gui, monkeypatc
 
     with pytest.raises(Exception, match="refused"):
         if gui == "qt":
-            panel._on_toggle_click()
+            panel._editor.toggle()
         else:
             panel._clicks += 1
 
     assert viewer.scene.dims.selection.displayed_axes == (2, 3)
     if gui == "qt":
-        assert panel._displayed_axes == (2, 3)
+        assert panel._editor.displayed_axes == (2, 3)
         assert panel._toggle_button.text() == "Switch to 3D"
     else:
         assert list(panel.displayed_axes) == [2, 3]

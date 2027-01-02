@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 import threading
 import time
 from typing import TYPE_CHECKING
@@ -21,6 +20,7 @@ from cellier.events._events import (
     _CameraControllerEvent,
 )
 from cellier.logging import _CAMERA_LOGGER
+from cellier.render._canvas_listener import SILENT_LISTENER, CanvasListener
 from cellier.render._cellier_blender import (
     NORMAL_TARGET,
     OUTLINE_ID_TARGET,
@@ -73,35 +73,6 @@ def _may_change_picture(event_type: str, buttons: Sequence[int]) -> bool:
     if event_type == "pointer_move":
         return bool(buttons)
     return event_type in _INPUT_EVENTS
-
-
-def _draw_for_input(canvas: object, event: dict) -> None:
-    """Ask *canvas* for the frame that shows *event*, as the event arrives.
-
-    Called from each canvas class's own ``submit_event``, after the event is
-    queued.  rendercanvas decides at a tick whether to draw, and on a tick
-    without a draw hands over the input only after that.  A request made by an
-    input handler is therefore seen one tick late on a resting on-demand
-    canvas.  Input is also handed over before every draw, so a request made on
-    arrival gives the frame that shows it.
-    """
-    if _may_change_picture(event["event_type"], event.get("buttons", ())):
-        canvas.request_draw()
-
-
-@functools.cache
-def _qt_canvas_class() -> type:
-    """The Qt canvas class; made on first use, as it imports a Qt toolkit."""
-    from rendercanvas.qt import QRenderWidget
-
-    class _CellierQtCanvas(QRenderWidget):
-        """A ``QRenderWidget`` that asks for a frame when input arrives."""
-
-        def submit_event(self, event: dict) -> None:
-            super().submit_event(event)
-            _draw_for_input(self, event)
-
-    return _CellierQtCanvas
 
 
 def _no_draw() -> None:
@@ -244,7 +215,6 @@ class CanvasView:
         # True for the length of ``_draw_frame``: planning must not run
         # inside a draw, so the controller queues reslices it detects there.
         self._drawing: bool = False
-        self._resize_filter: object | None = None
 
         self._fov = fov
         self._depth_range = depth_range
@@ -293,7 +263,14 @@ class CanvasView:
         self._outline_available: bool = enable_pick_texture_binding(self._renderer)
         self._visual_lut_sync_fn: Callable[[], None] | None = None
 
-        self._wire_resize_event(gui)
+        if gui != "offscreen":
+            # An offscreen canvas has no input and no window.  It is resized
+            # only by a caller's ``set_logical_size``.
+            self._canvas.listener = CanvasListener(
+                on_input=self._on_canvas_input,
+                on_resize=self._on_canvas_resize,
+                on_connected=self._on_canvas_connected,
+            )
 
         # Both camera/controller pairs are created upfront so toggling only
         # requires enabling/disabling — no construction or destruction.
@@ -471,7 +448,9 @@ class CanvasView:
 
             return OffscreenRenderCanvas(size=size or (600, 600), pixel_ratio=1)
         if gui == "qt":
-            return _qt_canvas_class()(parent=parent, update_mode=self._update_mode)
+            from cellier.gui.qt._canvas import QtRenderCanvas
+
+            return QtRenderCanvas(parent=parent, update_mode=self._update_mode)
         elif gui == "anywidget":
             # rendercanvas's anywidget backend (the older `jupyter` backend is
             # deprecated).  Anywidget canvases are not laid out by a parent;
@@ -481,73 +460,15 @@ class CanvasView:
             # cellier's layout gives it (see AnywidgetBox's `min_width`, which is
             # set from this same `size` at the convenience layer).
             from pygfx.renderers.wgpu import get_shared
-            from rendercanvas.anywidget import RenderCanvas
 
-            from cellier.gui.anywidget._loop import LoopOwned, canvas_group
+            from cellier.gui.anywidget._canvas import AnywidgetCanvas
 
             # Two sessions of one process may both be the first to draw, and
             # pygfx does not guard the creation of its shared device.
             with _DRAW_LOCK:
                 get_shared()
 
-            class _CellierAnywidgetCanvas(LoopOwned, RenderCanvas):
-                """Notifies ``_cellier_on_resize`` on every real browser resize.
-
-                rendercanvas's ``_css_width`` traitlet is write-only from
-                Python (nothing on the JS side writes a new value back into
-                it when the *browser* resizes the canvas), so observing it
-                (the previous approach) misses organic resizes entirely.  The
-                "resize" custom message, handled here, fires on every actual
-                ``ResizeObserver`` event and carries the real physical size,
-                from which rendercanvas itself derives ``_size_info``
-                (including ``logical_size``, already corrected for device
-                pixel ratio) -- reused here instead of re-parsing a CSS
-                string.
-                """
-
-                # The canvas draws on the loop it is built on; see
-                # ``cellier.gui.anywidget._loop``.
-                _rc_canvas_group = canvas_group()
-
-                _cellier_closing = False
-
-                def submit_event(self, event: dict) -> None:
-                    super().submit_event(event)
-                    _draw_for_input(self, event)
-
-                def _rfb_handle_msg(self, widget, content, buffers) -> None:
-                    super()._rfb_handle_msg(widget, content, buffers)
-                    # Any inbound message means the browser has mounted this
-                    # canvas and can draw -- which is the one thing Python
-                    # cannot otherwise know, and which it may wait forever for.
-                    cb = getattr(self, "_cellier_on_connected", None)
-                    if cb is not None:
-                        cb()
-                    if content.get("type") == "resize":
-                        cb = getattr(self, "_cellier_on_resize", None)
-                        if cb is not None:
-                            w, h = self._size_info["logical_size"]
-                            cb(round(w), round(h))
-
-                def _rc_close(self) -> None:
-                    # rendercanvas's anywidget backend closes re-entrantly:
-                    # _rc_close dispatches a synthetic "close" message whose
-                    # handler calls close() again, and it only sets _is_closed
-                    # *after* that dispatch -- while close() never checks it
-                    # anyway.  Left alone this recurses until the stack blows.
-                    if self._cellier_closing:
-                        return
-                    self._cellier_closing = True
-                    super()._rc_close()
-                    # The canvas is an ipywidgets widget, so it owns a
-                    # ``Layout`` widget registered in the same process-global
-                    # table and not released with its owner -- see
-                    # ``cellier.gui.anywidget._teardown``.
-                    from cellier.gui.anywidget._teardown import close_aux_widgets
-
-                    close_aux_widgets(self)
-
-            canvas = _CellierAnywidgetCanvas(
+            canvas = AnywidgetCanvas(
                 size=size or (600, 600), update_mode=self._update_mode
             )
             canvas.set_css_width("100%")
@@ -556,44 +477,17 @@ class CanvasView:
             f"Unknown gui {gui!r}. Expected 'qt', 'anywidget' or 'offscreen'."
         )
 
-    def _wire_resize_event(self, gui: str) -> None:
-        """Hook the backend resize notification to emit CanvasSizeChangedEvent.
+    def _on_canvas_input(self, event: dict) -> None:
+        """Ask for the frame that shows *event*, as the event arrives.
 
-        Qt: installs a resizeEvent override on the QRenderWidget via an
-        event filter on a QObject proxy so we don't need to subclass the
-        widget.  anywidget: the canvas is a ``_CellierAnywidgetCanvas``
-        (see ``_create_canvas``), which calls ``_cellier_on_resize`` on every
-        real browser resize.  offscreen: nothing to hook -- the canvas has no
-        window and never resizes organically, so every size change is a
-        deliberate ``set_logical_size`` by the caller who already knows about
-        it.
+        rendercanvas decides at a tick whether to draw, and on a tick without
+        a draw hands over the input only after that.  A request made by an
+        input handler is therefore seen one tick late on a resting on-demand
+        canvas.  Input is also handed over before every draw, so a request
+        made on arrival gives the frame that shows it.
         """
-        if gui == "offscreen":
-            return
-        if gui == "qt":
-            from PySide6.QtCore import QEvent, QObject
-
-            canvas = self._canvas
-
-            class _ResizeFilter(QObject):
-                def __init__(self_f, parent_view: CanvasView) -> None:
-                    super().__init__()
-                    self_f._view = parent_view
-
-                def eventFilter(self_f, obj, event) -> bool:
-                    if event.type() == QEvent.Type.Resize:
-                        s = event.size()
-                        self_f._view._on_canvas_resize(s.width(), s.height())
-                    elif event.type() == QEvent.Type.Show:
-                        self_f._view._on_canvas_connected()
-                    return False
-
-            self._resize_filter = _ResizeFilter(self)
-            canvas.installEventFilter(self._resize_filter)
-
-        elif gui == "anywidget":
-            self._canvas._cellier_on_resize = self._on_canvas_resize
-            self._canvas._cellier_on_connected = self._on_canvas_connected
+        if _may_change_picture(event["event_type"], event.get("buttons", ())):
+            self._canvas.request_draw()
 
     def _on_canvas_connected(self) -> None:
         """Emit ``CanvasConnectedEvent`` once, on the first sign of a front end.
@@ -620,7 +514,7 @@ class CanvasView:
         return self._connected
 
     def _on_canvas_resize(self, width: int, height: int) -> None:
-        """Emit CanvasSizeChangedEvent; called by both backend resize hooks."""
+        """Emit ``CanvasSizeChangedEvent``: the canvas has a new logical size."""
         # pygfx does this when it draws, but the scene may be planned for the
         # new size before that, and the plan reads this camera's frustum.
         if width > 0 and height > 0:
@@ -660,7 +554,7 @@ class CanvasView:
         Dropping the last Python reference to a ``CanvasView`` is *not* enough
         to reclaim it.  The canvas is a parentless (top-level) render widget,
         so the backend owns it and keeps it alive; through its draw callback
-        and event filter it in turn pins this view, the ``WgpuRenderer``, and
+        and its listener it in turn pins this view, the ``WgpuRenderer``, and
         the whole object graph they reach.  Closing the canvas is what breaks
         that chain, after which normal refcounting reclaims everything.
 
@@ -676,23 +570,21 @@ class CanvasView:
         self._canvas.remove_event_handler(self._gizmo_press_handler, "pointer_down")
 
         # Break the canvas -> view/renderer references before closing it.  The
-        # canvas holds this view's draw callback and, through its event
+        # canvas holds this view's draw callback and listener and, through its event
         # emitter, the renderer's ``convert_event`` handler.  Closing a Qt
         # canvas leaves its Python wrapper behind, and cycles through a shiboken
         # wrapper are invisible to the garbage collector, so without this the
         # whole renderer (and its GPU resources) is never freed.
         _detach_renderer_events(self._canvas, self._renderer)
         self._canvas.request_draw(_no_draw)
+        if self._gui != "offscreen":
+            self._canvas.listener = SILENT_LISTENER
 
         try:
-            if self._resize_filter is not None:
-                self._canvas.removeEventFilter(self._resize_filter)
             self._canvas.close()
         except RuntimeError:
             # Qt already deleted the underlying C++ widget; nothing to release.
             pass
-        finally:
-            self._resize_filter = None
         self._renderer.close()
 
     def capture_reslicing_request(

@@ -9,7 +9,7 @@ from uuid import uuid4
 import traitlets
 from psygnal import Signal
 
-from cellier.gui._appearance_fields import VisualIdGroup
+from cellier.gui._appearance_fields import normalize_visual_ids
 from cellier.gui._loading import (
     COARSEST_LEVEL_TEXT,
     LOADING_CONFIG_TITLE,
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 _STATIC = Path(__file__).parent / "static"
 
 
-class AnywidgetLoadingConfigControls(VisualIdGroup, CellierAnyWidget):
+class AnywidgetLoadingConfigControls(CellierAnyWidget):
     """Every ``ProgressiveLoadingConfig`` field of a multiscale visual.
 
     Mirrors ``QtLoadingConfigControls``.  The front end draws one row per
@@ -81,9 +81,12 @@ class AnywidgetLoadingConfigControls(VisualIdGroup, CellierAnyWidget):
             **kwargs,
         )
         self.widget_id = uuid4()
-        self._init_visual_ids(visual_id)
         self._editor = LoadingConfigEditor(
-            self._visual_ids, loading, self.widget_id, self.changed.emit, self._show
+            normalize_visual_ids(visual_id),
+            loading,
+            self.widget_id,
+            self.changed.emit,
+            self._show,
         )
         self._show(dict(loading), "")
         self.observe(self._on_edit, names="edit")
@@ -94,6 +97,11 @@ class AnywidgetLoadingConfigControls(VisualIdGroup, CellierAnyWidget):
     def widget(self) -> AnywidgetLoadingConfigControls:
         """An ``AnyWidget`` is itself the embeddable element."""
         return self
+
+    @property
+    def visual_ids(self) -> tuple[UUID, ...]:
+        """The visual ids this widget drives, always as a tuple."""
+        return self._editor.visual_ids
 
     def close(self) -> None:
         """Unsubscribe from the bus and release the widget."""

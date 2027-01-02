@@ -9,8 +9,8 @@ from uuid import uuid4
 import traitlets
 from psygnal import Signal
 
-from cellier.events import AABBChangedEvent, AABBUpdateEvent, SubscriptionSpec
-from cellier.gui._appearance_fields import VisualIdGroup
+from cellier.gui._aabb import AABB_FIELDS, AABBEditor
+from cellier.gui._appearance_fields import normalize_visual_ids
 from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 
@@ -18,12 +18,12 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from uuid import UUID
 
+    from cellier.events import AABBChangedEvent, SubscriptionSpec
+
 _STATIC = Path(__file__).parent / "static"
 
-_FIELDS = ("enabled", "line_width", "color")
 
-
-class AnywidgetAABBWidget(VisualIdGroup, CellierAnyWidget):
+class AnywidgetAABBWidget(CellierAnyWidget):
     """Bidirectional AABB parameter controls wired to the event bus.
 
     Mirrors ``QtAABBWidget``: an *enabled* checkbox, a *line_width* number
@@ -88,9 +88,14 @@ class AnywidgetAABBWidget(VisualIdGroup, CellierAnyWidget):
             **kwargs,
         )
         self.widget_id = uuid4()
-        self._init_visual_ids(visual_id)
+        self._editor = AABBEditor(
+            normalize_visual_ids(visual_id),
+            self.widget_id,
+            self.changed.emit,
+            self._set_field,
+        )
         self._applying = False
-        self.observe(self._on_trait_change, names=list(_FIELDS))
+        self.observe(self._on_trait_change, names=list(AABB_FIELDS))
 
     # ── Public interface ─────────────────────────────────────────────────────
 
@@ -98,6 +103,11 @@ class AnywidgetAABBWidget(VisualIdGroup, CellierAnyWidget):
     def widget(self) -> AnywidgetAABBWidget:
         """An ``AnyWidget`` is itself the embeddable element."""
         return self
+
+    @property
+    def visual_ids(self) -> tuple[UUID, ...]:
+        """The visual ids this widget drives, always as a tuple."""
+        return self._editor.visual_ids
 
     def close(self) -> None:
         """Unsubscribe from the bus and release the widget.
@@ -113,16 +123,12 @@ class AnywidgetAABBWidget(VisualIdGroup, CellierAnyWidget):
 
     def subscription_specs(self) -> list[SubscriptionSpec]:
         """Return the inbound subscription this widget requires."""
-        return self._group_specs(AABBChangedEvent, self._on_aabb_changed)
+        return self._editor.subscription_specs(self._on_aabb_changed)
 
     # ── model -> widget ──────────────────────────────────────────────────────
 
     def _on_aabb_changed(self, event: AABBChangedEvent) -> None:
-        if event.source_id == self.widget_id:
-            return  # echo from our own change; ignore
-        if event.field_name not in _FIELDS:
-            return
-        self._set_field(event.field_name, event.new_value)
+        self._editor.on_changed(event)
 
     def _set_field(self, name: str, value) -> None:
         self._applying = True
@@ -136,4 +142,4 @@ class AnywidgetAABBWidget(VisualIdGroup, CellierAnyWidget):
     def _on_trait_change(self, change) -> None:
         if self._applying:
             return
-        self._emit_group(AABBUpdateEvent, change["name"], change["new"])
+        self._editor.edit(change["name"], change["new"])

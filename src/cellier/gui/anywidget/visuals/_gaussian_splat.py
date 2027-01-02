@@ -9,7 +9,7 @@ from uuid import uuid4
 import traitlets
 from psygnal import Signal
 
-from cellier.gui._appearance_fields import VisualIdGroup
+from cellier.gui._appearance_fields import normalize_visual_ids
 from cellier.gui._gaussian_splat_controls import (
     GAUSSIAN_SPLAT_TITLE,
     GaussianSplatControlsModel,
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 _STATIC = Path(__file__).parent / "static"
 
 
-class AnywidgetGaussianSplatControls(VisualIdGroup, CellierAnyWidget):
+class AnywidgetGaussianSplatControls(CellierAnyWidget):
     """Every setting of a Gaussian splat visual, in one control.
 
     The notebook counterpart of
@@ -73,9 +73,8 @@ class AnywidgetGaussianSplatControls(VisualIdGroup, CellierAnyWidget):
     ) -> None:
         super().__init__(title=self.DEFAULT_TITLE if title is None else title, **kwargs)
         self.widget_id = uuid4()
-        self._init_visual_ids(visual_id)
         self._editor = GaussianSplatEditor(
-            self._visual_ids,
+            normalize_visual_ids(visual_id),
             model,
             self.widget_id,
             self.changed.emit,
@@ -103,6 +102,11 @@ class AnywidgetGaussianSplatControls(VisualIdGroup, CellierAnyWidget):
     def error(self) -> str:
         """The reason the last edit was refused, or ""."""
         return self._shown["error"]
+
+    @property
+    def visual_ids(self) -> tuple[UUID, ...]:
+        """The visual ids this widget drives, always as a tuple."""
+        return self._editor.visual_ids
 
     def close(self) -> None:
         """Unsubscribe from the bus and release the widget."""

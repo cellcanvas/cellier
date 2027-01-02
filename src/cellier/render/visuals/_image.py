@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pygfx as gfx
 
+from cellier._weak_callback import weak_callback
 from cellier.render._backstop import (
     backstop_bricks_3d,
     backstop_level,
@@ -21,7 +22,7 @@ from cellier.render._frustum import (
     bricks_in_frustum,
     frustum_planes_from_corners,
 )
-from cellier.render._gpu_lifetime import destroy_textures, weak_callback
+from cellier.render._gpu_lifetime import destroy_textures
 from cellier.render._level_mapping import base_cell_range
 from cellier.render._level_of_detail import (
     build_level_grids,

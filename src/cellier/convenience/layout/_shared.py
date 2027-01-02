@@ -872,7 +872,7 @@ class ControlTarget(NamedTuple):
         Every visual the controls write to -- one on a ``Viewer``; on an
         ``OrthoViewer``, the three 2D panel siblings or the 3D panel's
         visual.  The widgets accept this directly (see
-        ``cellier.gui._appearance_fields.VisualIdGroup``), so the spec walk is
+        ``cellier.gui._appearance_fields.normalize_visual_ids``), so the spec walk is
         identical either way and only the id list differs.
     """
 

@@ -180,7 +180,7 @@ class LoadingIndicatorModel:
         levels: bool = False,
     ) -> None:
         self._levels = levels
-        self._visual_ids = tuple(visual_ids)
+        self.visual_ids = tuple(visual_ids)
         self._progress: dict[UUID, LoadingProgress] = {
             vid: p for vid, p in initial.items() if p is not None
         }
@@ -191,7 +191,7 @@ class LoadingIndicatorModel:
         """The indicator's current state."""
         return indicator_state(
             sum_progress(
-                self._progress[vid] for vid in self._visual_ids if vid in self._progress
+                self._progress[vid] for vid in self.visual_ids if vid in self._progress
             ),
             self._levels,
         )
@@ -200,7 +200,7 @@ class LoadingIndicatorModel:
         """One ``ResliceProgressEvent`` subscription per visual."""
         return [
             SubscriptionSpec(ResliceProgressEvent, self.on_progress, entity_id=vid)
-            for vid in self._visual_ids
+            for vid in self.visual_ids
         ]
 
     def on_progress(self, event: ResliceProgressEvent) -> None:
@@ -369,7 +369,7 @@ class LoadingConfigEditor:
         emit: Callable[[LoadingConfigUpdateEvent], None],
         show: Callable[[dict[str, Any], str], None],
     ) -> None:
-        self._visual_ids = tuple(visual_ids)
+        self.visual_ids = tuple(visual_ids)
         self.config: dict[str, Any] = dict(loading)
         self._source_id = source_id
         self._emit = emit
@@ -379,7 +379,7 @@ class LoadingConfigEditor:
         """One ``LoadingConfigChangedEvent`` subscription per visual."""
         return [
             SubscriptionSpec(LoadingConfigChangedEvent, self.on_changed, entity_id=vid)
-            for vid in self._visual_ids
+            for vid in self.visual_ids
         ]
 
     def edit(self, field: str, control_value: Any) -> None:
@@ -388,7 +388,7 @@ class LoadingConfigEditor:
         if self.config.get(field) == value:
             return
         try:
-            for visual_id in self._visual_ids:
+            for visual_id in self.visual_ids:
                 self._emit(
                     LoadingConfigUpdateEvent(
                         source_id=self._source_id,

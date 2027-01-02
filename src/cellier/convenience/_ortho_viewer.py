@@ -71,6 +71,7 @@ if TYPE_CHECKING:
         ResliceProgressEvent,
         SubscriptionHandle,
     )
+    from cellier.gui._constants import GuiName
     from cellier.render._config import RenderManagerConfig
     from cellier.scene._background import BackgroundAppearance
     from cellier.transform import BaseTransform, WorldCoordinateSystem
@@ -305,7 +306,7 @@ class OrthoViewer(ControlsRegistryMixin, RenderSettingsMixin):
         link_axes: bool = True,
         link_clipping_planes: ClippingLinkMode = "all",
         render_config: RenderManagerConfig | None = None,
-        gui: Literal["qt", "anywidget", "offscreen"] = "qt",
+        gui: GuiName = "qt",
         draw_status_overlay: bool = True,
     ) -> None:
         self._controller = CellierController(render_config=render_config, gui=gui)
@@ -916,7 +917,7 @@ class OrthoViewer(ControlsRegistryMixin, RenderSettingsMixin):
         link_axes: bool = True,
         link_clipping_planes: ClippingLinkMode = "all",
         render_config: RenderManagerConfig | None = None,
-        gui: Literal["qt", "anywidget", "offscreen"] = "qt",
+        gui: GuiName = "qt",
     ) -> OrthoViewer:
         """Restore an ``OrthoViewer`` from a previously serialized file.
 

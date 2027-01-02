@@ -90,7 +90,7 @@ def test_inbound_positions_show_the_nearest_value_without_writing_back(
     emitted = []
     control.changed.connect(emitted.append)
 
-    control._on_dims_changed(_event(control._scene_id, slices={0: position}))
+    control._on_dims_changed(_event(control._editor.scene_id, slices={0: position}))
 
     assert control._sliders[0].value() == expected
     assert control._readouts[0].text() == _DISCRETE.labels[expected]
@@ -101,12 +101,12 @@ def test_toggle_sends_only_the_displayed_axes(qtbot):
     """The model keeps every position, so the toggle hands over none."""
     control = _make_control(qtbot, with_toggle=True, displayed=(0, 1, 2))
     control._on_dims_changed(
-        _event(control._scene_id, slices={0: 3.0}, displayed=(0, 1, 2))
+        _event(control._editor.scene_id, slices={0: 3.0}, displayed=(0, 1, 2))
     )
     emitted = []
     control.changed.connect(emitted.append)
 
-    control._on_toggle_click()
+    control._editor.toggle()
 
     assert emitted[-1].slice_indices is None
     assert emitted[-1].displayed_axes == (1, 2)

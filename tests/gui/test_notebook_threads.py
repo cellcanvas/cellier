@@ -243,8 +243,8 @@ def test_the_canvas_handles_messages_on_its_owner(kernels):
     owner, subshell = kernels
     view = owner.call(_make_view)
     seen: list[str] = []
-    view.widget._cellier_on_connected = lambda: seen.append(
-        threading.current_thread().name
+    view.widget.listener = view.widget.listener._replace(
+        on_connected=lambda: seen.append(threading.current_thread().name)
     )
     resize = {
         "type": "resize",

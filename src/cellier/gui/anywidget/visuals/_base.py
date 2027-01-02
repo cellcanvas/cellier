@@ -24,10 +24,8 @@ from uuid import uuid4
 import traitlets
 from psygnal import Signal
 
-from cellier.events import SubscriptionSpec
 from cellier.gui._appearance_fields import (
-    NO_MATCH,
-    AppearanceFieldSpec,
+    FieldEditor,
     appearance_field_spec,
     normalize_visual_ids,
 )
@@ -35,8 +33,10 @@ from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget._teardown import close_aux_widgets
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from uuid import UUID
+
+    from cellier.events import SubscriptionSpec
 
 _STATIC = Path(__file__).parent / "static"
 
@@ -68,6 +68,11 @@ class AnywidgetAppearanceField(CellierAnyWidget):
     _field: ClassVar[str]
     _label: ClassVar[str]
     _default_value: ClassVar[Any] = None
+    #: Builds the spec from the field and the label.  An overlay control says
+    #: ``OverlayFieldSpec`` here, and is otherwise an appearance control.
+    _make_spec: ClassVar[Callable[[str, str], Any]] = staticmethod(
+        appearance_field_spec
+    )
 
     changed: Signal = Signal(object)
     closed: Signal = Signal()
@@ -85,8 +90,13 @@ class AnywidgetAppearanceField(CellierAnyWidget):
         super().__init__(value=self._coerce(value), label=self._label, **kwargs)
 
         self.widget_id = uuid4()
-        self._visual_ids = normalize_visual_ids(visual_id)
-        self._spec = self._make_spec()
+        self._editor = FieldEditor(
+            self._make_spec(self._field, self._label),
+            normalize_visual_ids(visual_id),
+            self.widget_id,
+            self.changed.emit,
+            self._apply,
+        )
         self._applying = False
         self.observe(self._on_trait_change, names="value")
 
@@ -112,12 +122,12 @@ class AnywidgetAppearanceField(CellierAnyWidget):
     @property
     def visual_ids(self) -> tuple[UUID, ...]:
         """The visual ids this widget drives, always as a tuple."""
-        return self._visual_ids
+        return self._editor.target_ids
 
     @property
     def field(self) -> str:
         """The appearance field name this widget writes."""
-        return self._spec.name
+        return self._editor.spec.name
 
     def close(self) -> None:
         """Unsubscribe from the bus and release the widget.
@@ -133,24 +143,12 @@ class AnywidgetAppearanceField(CellierAnyWidget):
 
     def subscription_specs(self) -> list[SubscriptionSpec]:
         """Return one inbound subscription per visual id (subscribe-to-all)."""
-        return [
-            SubscriptionSpec(
-                event_type=self._spec.inbound_event_type,
-                handler=self._on_inbound_event,
-                entity_id=visual_id,
-            )
-            for visual_id in self._visual_ids
-        ]
+        return self._editor.subscription_specs(self._on_inbound_event)
 
     # ── model -> widget ──────────────────────────────────────────────────────
 
     def _on_inbound_event(self, event) -> None:
-        if event.source_id == self.widget_id:
-            return  # echo from our own change; ignore
-        value = self._spec.inbound_value(event)
-        if value is NO_MATCH:
-            return  # a field this widget does not drive
-        self._apply(value)
+        self._editor.on_changed(event)
 
     def _apply(self, value: Any) -> None:
         """Push *value* into the trait without emitting an update event."""
@@ -165,26 +163,9 @@ class AnywidgetAppearanceField(CellierAnyWidget):
     def _on_trait_change(self, change) -> None:
         if self._applying:
             return
-        self._emit(change["new"])
-
-    def _emit(self, value: Any) -> None:
-        """Emit one update event per driven target, built by the spec."""
-        for target_id in self._visual_ids:
-            self.changed.emit(
-                self._spec.outbound_event(self.widget_id, target_id, value)
-            )
+        self._editor.edit(change["new"])
 
     # ── Subclass seam ────────────────────────────────────────────────────────
-
-    @classmethod
-    def _make_spec(cls) -> AppearanceFieldSpec:
-        """Return the spec describing the field this class drives.
-
-        An appearance field by default.  Overridden by the overlay field
-        classes (``cellier.gui._overlay_fields.OverlayFieldMixin``), which
-        reuse every layer-2 control unchanged and swap only the spec.
-        """
-        return appearance_field_spec(cls._field, cls._label)
 
     @staticmethod
     def _coerce(value: Any) -> Any:
