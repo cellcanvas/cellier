@@ -379,11 +379,13 @@ class QtImageControls:
                 )
                 applier = _colormap_applier(control)
             elif field == "clim":
+                from cellier.gui.qt.visuals._chrome import set_slider_range
+
                 control = QLabeledDoubleRangeSlider(Qt.Orientation.Horizontal)
                 # Before setValue, so the first value is not rounded to the
                 # previous precision.
                 control.setDecimals(values["decimals"])
-                control.setRange(*values["clim_range"])
+                set_slider_range(control, *values["clim_range"])
                 _set_min_track_width(control)
                 control.setValue(tuple(mode["clim"]))
                 control.valueChanged.connect(

@@ -214,11 +214,13 @@ def _set_row_visible(form, control, visible: bool) -> None:
 
 
 def _set_range(control, row: GaussianSplatRow) -> None:
+    from cellier.gui.qt.visuals._chrome import set_slider_range
+
     control.blockSignals(True)
     try:
         # Before the range, which is rounded to them.
         control.setDecimals(row.decimals)
-        control.setRange(row.low, row.high)
+        set_slider_range(control, row.low, row.high)
     finally:
         control.blockSignals(False)
 

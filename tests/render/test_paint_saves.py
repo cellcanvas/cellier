@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import numpy as np
@@ -29,9 +30,69 @@ from cellier.visuals import MultiscaleLabelRenderConfig
 from tests.render._masked import lazy_store
 from tests.render.conftest import drain_loading
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 SHAPE = (8, 64, 64)
 TIMEOUT_S = 20.0
 NEW = 9
+
+
+class Gate:
+    """Lets work through, or holds it until the gate is opened again.
+
+    Held work is a future that is not done.  It must not block the callback it
+    comes from: tensorstore can leave other reads and writes waiting behind a
+    blocked callback, even with threads to spare.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._is_open = True
+        self._held: list[tuple[ts.Promise, Callable[[], None]]] = []
+        self._timer: threading.Timer | None = None
+
+    def clear(self) -> None:
+        """Hold what comes from now on; it fails if it is held too long."""
+        with self._lock:
+            self._is_open = False
+            if self._timer is None:
+                self._timer = threading.Timer(TIMEOUT_S, self._give_up)
+                self._timer.daemon = True
+                self._timer.start()
+
+    def set(self) -> None:
+        """Do all that is held, and hold nothing more."""
+        for promise, work in self._open():
+            try:
+                work()
+            except Exception as error:
+                promise.set_exception(error)
+            else:
+                promise.set_result(None)
+
+    def run(self, work: Callable[[], None]) -> ts.Future | None:
+        """Do *work* now, or return the future of doing it later."""
+        with self._lock:
+            if not self._is_open:
+                promise, future = ts.Promise.new()
+                self._held.append((promise, work))
+                return future
+        work()
+        return None
+
+    def _open(self) -> list[tuple[ts.Promise, Callable[[], None]]]:
+        with self._lock:
+            self._is_open = True
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+            held, self._held = self._held, []
+        return held
+
+    def _give_up(self) -> None:
+        for promise, _work in self._open():
+            promise.set_exception(TimeoutError("the test held this for too long"))
 
 
 class Disk:
@@ -39,33 +100,33 @@ class Disk:
 
     def __init__(self, data: np.ndarray) -> None:
         self.levels = [data.copy(), data[::2, ::2, ::2].copy()]
-        self.may_read = threading.Event()
-        self.may_write = threading.Event()
-        self.may_read.set()
-        self.may_write.set()
+        self.may_read = Gate()
+        self.may_write = Gate()
         self.read_error: str | None = None
         self.write_error: str | None = None
-        # Chunks that are held keep a thread each; leave some for the others.
-        self.context = ts.Context({"data_copy_concurrency": {"limit": 32}})
 
     def open(self, level: int) -> ts.TensorStore:
         array = self.levels[level]
 
-        def read(domain, chunk, _params) -> None:
-            assert self.may_read.wait(TIMEOUT_S)
-            if self.read_error:
-                raise OSError(self.read_error)
-            chunk[...] = array[domain.index_exp]
+        def read(domain, chunk, _params) -> ts.Future | None:
+            def work() -> None:
+                if self.read_error:
+                    raise OSError(self.read_error)
+                chunk[...] = array[domain.index_exp]
 
-        def write(domain, chunk, _params) -> None:
-            assert self.may_write.wait(TIMEOUT_S)
-            if self.write_error:
-                raise OSError(self.write_error)
-            # tensorstore also hands over, as zeros, the chunks that the
-            # transaction only read.  It does so for virtual chunks alone, not
-            # for zarr, and no data here is all zero.
-            if np.any(chunk):
-                array[domain.index_exp] = chunk
+            return self.may_read.run(work)
+
+        def write(domain, chunk, _params) -> ts.Future | None:
+            def work() -> None:
+                if self.write_error:
+                    raise OSError(self.write_error)
+                # tensorstore also hands over, as zeros, the chunks that the
+                # transaction only read.  It does so for virtual chunks alone,
+                # not for zarr, and no data here is all zero.
+                if np.any(chunk):
+                    array[domain.index_exp] = chunk
+
+            return self.may_write.run(work)
 
         chunks = ts.ChunkLayout(
             read_chunk_shape=(8, 16, 16), write_chunk_shape=(8, 16, 16)
@@ -76,7 +137,6 @@ class Disk:
             dtype=ts.int32,
             shape=array.shape,
             chunk_layout=chunks,
-            context=self.context,
         )
 
 
