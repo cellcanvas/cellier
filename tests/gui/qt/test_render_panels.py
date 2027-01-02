@@ -1,6 +1,7 @@
 """Tests for the Qt render-settings panels.
 
-Three panels -- outlines, ambient occlusion, temporal accumulation -- share
+Four panels -- outlines, ambient occlusion, temporal accumulation, fewer pixels
+while moving -- share
 one base, so the bus contract is tested once across all three and the
 per-panel tests cover only what each one actually does differently.
 
@@ -24,11 +25,13 @@ from cellier.gui._protocol import WidgetView
 from cellier.gui.qt.render import (
     QtAmbientOcclusionControls,
     QtOutlineControls,
+    QtReduceResolutionControls,
     QtTemporalControls,
 )
 from cellier.render._config import (
     AmbientOcclusionConfig,
     OutlineConfig,
+    ReduceCanvasResolutionConfig,
     TemporalAccumulationConfig,
 )
 from tests.convenience._qt_acceptance import assert_panel_renders, control_labels
@@ -48,17 +51,28 @@ def _make_panel(kind, qtbot):
         panel = QtAmbientOcclusionControls(AmbientOcclusionConfig())
     elif kind == "outline":
         panel = QtOutlineControls(OutlineConfig())
+    elif kind == "reduce_canvas_resolution_while_moving":
+        panel = QtReduceResolutionControls(ReduceCanvasResolutionConfig())
     else:
         panel = QtTemporalControls(TemporalAccumulationConfig())
     qtbot.addWidget(panel.widget)
     return panel
 
 
-_PANELS = ("ambient_occlusion", "outline", "temporal")
+_PANELS = (
+    "ambient_occlusion",
+    "outline",
+    "temporal",
+    "reduce_canvas_resolution_while_moving",
+)
 
-#: One control per panel that every panel is known to have, with the value to
-#: set and the field it should report.
-_ENABLED_FIELD = "enabled"
+#: A checkbox of each panel, by the field it reports.
+_TOGGLES = {
+    "ambient_occlusion": "enabled",
+    "outline": "enabled",
+    "temporal": "enabled",
+    "reduce_canvas_resolution_while_moving": "camera_3d",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -91,13 +105,13 @@ def test_a_user_edit_emits_an_update_for_that_section(kind, section, qtbot):
     emitted: list[RenderConfigUpdateEvent] = []
     panel.changed.connect(emitted.append)
 
-    checkbox = _control_for(panel, _ENABLED_FIELD)
+    checkbox = _control_for(panel, _TOGGLES[kind])
     checkbox.setChecked(not checkbox.isChecked())
 
     assert len(emitted) == 1
     event = emitted[0]
     assert event.section == section
-    assert event.field == _ENABLED_FIELD
+    assert event.field == _TOGGLES[kind]
     assert event.value == checkbox.isChecked()
     assert event.source_id == panel.widget_id
 
@@ -106,7 +120,7 @@ def test_a_user_edit_emits_an_update_for_that_section(kind, section, qtbot):
 def test_a_foreign_change_lands_in_the_control(kind, qtbot):
     """A change made elsewhere -- code, another widget -- shows up here."""
     panel = _make_panel(kind, qtbot)
-    checkbox = _control_for(panel, _ENABLED_FIELD)
+    checkbox = _control_for(panel, _TOGGLES[kind])
     before = checkbox.isChecked()
 
     panel._on_render_config_changed(
@@ -114,7 +128,7 @@ def test_a_foreign_change_lands_in_the_control(kind, qtbot):
             source_id=uuid4(),
             section=panel.section,
             config=_config_for(panel.section),
-            field_name=_ENABLED_FIELD,
+            field_name=_TOGGLES[kind],
             new_value=not before,
         )
     )
@@ -138,7 +152,7 @@ def test_a_foreign_change_does_not_re_emit(kind, qtbot):
             source_id=uuid4(),
             section=panel.section,
             config=_config_for(panel.section),
-            field_name=_ENABLED_FIELD,
+            field_name=_TOGGLES[kind],
             new_value=True,
         )
     )
@@ -150,7 +164,7 @@ def test_a_foreign_change_does_not_re_emit(kind, qtbot):
 def test_a_panel_ignores_the_echo_of_its_own_change(kind, qtbot):
     """The panel's own source id means the value is already in the control."""
     panel = _make_panel(kind, qtbot)
-    checkbox = _control_for(panel, _ENABLED_FIELD)
+    checkbox = _control_for(panel, _TOGGLES[kind])
     before = checkbox.isChecked()
 
     panel._on_render_config_changed(
@@ -158,7 +172,7 @@ def test_a_panel_ignores_the_echo_of_its_own_change(kind, qtbot):
             source_id=panel.widget_id,
             section=panel.section,
             config=_config_for(panel.section),
-            field_name=_ENABLED_FIELD,
+            field_name=_TOGGLES[kind],
             new_value=not before,
         )
     )
@@ -170,7 +184,7 @@ def test_a_panel_ignores_the_echo_of_its_own_change(kind, qtbot):
 def test_a_panel_ignores_another_sections_event(kind, qtbot):
     """The subscription is unfiltered, so the panel filters it itself."""
     panel = _make_panel(kind, qtbot)
-    checkbox = _control_for(panel, _ENABLED_FIELD)
+    checkbox = _control_for(panel, _TOGGLES[kind])
     before = checkbox.isChecked()
     other = next(s for s in _PANELS if s != panel.section)
 
@@ -179,7 +193,7 @@ def test_a_panel_ignores_another_sections_event(kind, qtbot):
             source_id=uuid4(),
             section=other,
             config=_config_for(other),
-            field_name=_ENABLED_FIELD,
+            field_name=_TOGGLES[kind],
             new_value=not before,
         )
     )
@@ -192,7 +206,8 @@ def test_a_whole_section_replacement_refreshes_every_control(kind, qtbot):
     """``field_name=None`` means "everything changed"; re-read it all."""
     panel = _make_panel(kind, qtbot)
     replacement = _config_for(panel.section)
-    replacement.enabled = not _config_for(panel.section).enabled
+    shown = not getattr(replacement, _TOGGLES[kind])
+    setattr(replacement, _TOGGLES[kind], shown)
 
     panel._on_render_config_changed(
         RenderConfigChangedEvent(
@@ -204,7 +219,7 @@ def test_a_whole_section_replacement_refreshes_every_control(kind, qtbot):
         )
     )
 
-    assert _control_for(panel, _ENABLED_FIELD).isChecked() is replacement.enabled
+    assert _control_for(panel, _TOGGLES[kind]).isChecked() is shown
 
 
 @pytest.mark.parametrize("kind", _PANELS)
@@ -239,11 +254,11 @@ def test_a_panel_edit_reaches_the_render_config(kind, controller, qtbot):
     panel = _make_panel(kind, qtbot)
     controller.connect_widget(panel, subscription_specs=panel.subscription_specs())
 
-    checkbox = _control_for(panel, _ENABLED_FIELD)
+    checkbox = _control_for(panel, _TOGGLES[kind])
     checkbox.setChecked(not checkbox.isChecked())
 
     section = getattr(controller.render_config, panel.section)
-    assert section.enabled is checkbox.isChecked()
+    assert getattr(section, _TOGGLES[kind]) is checkbox.isChecked()
 
 
 @pytest.mark.parametrize("kind", _PANELS)
@@ -258,10 +273,12 @@ def test_a_programmatic_change_reaches_the_panel(kind, controller, qtbot):
 
     section = getattr(controller.render_config, panel.section)
     controller.update_render_config_field(
-        panel.section, _ENABLED_FIELD, not section.enabled
+        panel.section, _TOGGLES[kind], not getattr(section, _TOGGLES[kind])
     )
 
-    assert _control_for(panel, _ENABLED_FIELD).isChecked() is section.enabled
+    assert _control_for(panel, _TOGGLES[kind]).isChecked() is getattr(
+        section, _TOGGLES[kind]
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -396,6 +413,10 @@ def test_the_temporal_panel_omits_the_optional_parts_by_default(qtbot):
         ),
         ("outline", ["Inward", "Outward", "Color", "Thickness"]),
         ("temporal", ["Blend weight"]),
+        (
+            "reduce_canvas_resolution_while_moving",
+            ["Pixels per point"],
+        ),
     ],
 )
 def test_the_panels_name_their_controls(kind, expected, qtbot):
@@ -416,6 +437,7 @@ def _config_for(section: str):
         "ambient_occlusion": AmbientOcclusionConfig,
         "outline": OutlineConfig,
         "temporal": TemporalAccumulationConfig,
+        "reduce_canvas_resolution_while_moving": ReduceCanvasResolutionConfig,
     }[section]()
 
 
@@ -458,7 +480,7 @@ def _reset_button(panel):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("kind", _PANELS)
+@pytest.mark.parametrize("kind", ["ambient_occlusion", "outline", "temporal"])
 def test_the_master_switch_is_named_for_its_field(kind, qtbot):
     """A checkbox restating the group it sits in wastes the only line there.
 
@@ -494,7 +516,8 @@ def test_every_tooltip_names_the_attribute_it_writes(kind, qtbot):
         assert tip.endswith(f"render_config.{kind}.{control.field}"), control.field
 
     # And it reaches a real widget, not only the generator.
-    assert f"render_config.{kind}.enabled" in (_control_for(panel, "enabled").toolTip())
+    toggle = _TOGGLES[kind]
+    assert f"render_config.{kind}.{toggle}" in _control_for(panel, toggle).toolTip()
 
 
 def test_the_palette_is_named_by_its_group_not_by_a_row(qtbot):

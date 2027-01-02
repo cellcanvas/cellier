@@ -27,7 +27,7 @@ import zarr
 from qtpy import QtWidgets
 from skimage.measure import label
 
-from cellier.convenience import Viewer, axis_values_from_viewer, launch
+from cellier.convenience import Viewer, axis_values_from_viewer, run_qt
 from cellier.convenience.gui import build_canvas_widget
 from cellier.data import OMEZarrImageDataStore, OMEZarrLabelDataStore
 from cellier.scene import spatial_axes
@@ -332,7 +332,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         image_path = write_dataset(Path(tmp))
         viewer, image_visual, labels_visual = build_viewer(image_path)
-        launch(viewer, build_window(viewer, image_visual, labels_visual))
+        run_qt(viewer, build_window(viewer, image_visual, labels_visual))
 
 
 if __name__ == "__main__":

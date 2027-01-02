@@ -62,7 +62,7 @@ def _():
         RenderPlanesControl,
         Viewer,
         axis_values_from_viewer,
-        display,
+        show_notebook,
     )
     from cellier.convenience.gui import build_canvas_widget
     from cellier.data import PointsMemoryStore
@@ -112,7 +112,7 @@ def _():
         axis_values_from_viewer,
         build_canvas_widget,
         colorsys,
-        display,
+        show_notebook,
         np,
         spatial_axes,
         tempfile,
@@ -421,7 +421,7 @@ def _(
     VisualOutline,
     axis_values_from_viewer,
     build_canvas_widget,
-    display,
+    show_notebook,
     image_store,
     label_id,
     labels_store,
@@ -567,7 +567,7 @@ def _(
             owner_id=link_id,
         )
 
-    display(
+    show_notebook(
         viewer,
         Layout(
             center=build_canvas_widget(

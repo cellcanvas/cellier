@@ -295,13 +295,13 @@ def main() -> None:
         AppearanceControls,
         Layout,
         axis_values_from_viewer,
-        run,
+        run_qt,
     )
     from cellier.convenience.gui import build_canvas_widget
 
     viewer = build_masked()
     canvas = build_canvas_widget(viewer, axis_values_from_viewer(viewer))
-    run(viewer, Layout(center=canvas, left_dock=AppearanceControls()), fit="ready")
+    run_qt(viewer, Layout(center=canvas, left_dock=AppearanceControls()), fit="ready")
 
 
 if __name__ == "__main__":

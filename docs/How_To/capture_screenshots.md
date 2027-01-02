@@ -27,7 +27,7 @@ reslice, so capture after the load has finished:
 
 ```python
 viewer.on_ready(lambda: viewer.screenshot(save="startup.png"))
-launch(viewer, layout)
+run_qt(viewer, layout)
 ```
 
 Two consequences worth knowing up front:
@@ -200,7 +200,7 @@ by an offscreen capture.
 ```python
 from cellier.convenience import screenshot_window
 
-window = launch(viewer, layout)
+window = show_qt(viewer, layout).window
 screenshot_window(window, viewer.controller, save="window.png")
 ```
 
@@ -224,7 +224,7 @@ change:
 ```
 
 The target is either a Python file exposing `build()` that returns a populated
-`Viewer` or `OrthoViewer` (it must not call `launch`/`show`), or a file written
+`Viewer` or `OrthoViewer` (it must not show the viewer), or a file written
 by `Viewer.to_file`. The script gives every scene a canvas, drives the slicer to
 quiescence, fits the cameras, and captures -- so the picture shows loaded data
 rather than an empty scene.
@@ -248,8 +248,8 @@ scripts and tests that only ever capture:
 viewer = Viewer(spatial_axes("z", "y", "x"), displayed_axes=("y", "x"), gui="offscreen")
 ```
 
-It has no embeddable widget, so `build_canvas_widget`, `launch`, `show` and
-`display` reject it and say so. Capture does not require it: `screenshot()`
+It has no embeddable widget, so `build_canvas_widget`, `run_qt`, `show_qt` and
+`show_notebook` reject it and say so. Capture does not require it: `screenshot()`
 renders offscreen whatever gui the viewer targets, so a Qt or notebook viewer
 captures identically.
 

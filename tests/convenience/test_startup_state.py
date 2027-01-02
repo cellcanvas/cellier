@@ -183,7 +183,7 @@ def test_describe_names_the_stage_and_the_scenes():
 
 
 def test_an_unstarted_viewer_reports_idle_rather_than_raising():
-    """Reading the state must work before ``display``/``launch`` has run."""
+    """Reading the state must work before the viewer is shown."""
     pytest.importorskip("qtpy")
     import numpy as np
 

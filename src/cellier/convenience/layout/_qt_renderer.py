@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 class _CellierMainWindow:
     """Mixin giving a ``QMainWindow`` the teardown ``_RenderView`` provides.
 
-    The anywidget path hands the caller a ``DisplayHandle`` whose ``close()``
+    The anywidget path hands the caller a handle whose ``close()``
     unsubscribes every control it built.  The Qt path hands back a window and
     nothing else, so its controls stayed subscribed to the bus for as long as
     the controller lived -- **and kept being delivered events** -- even after

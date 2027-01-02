@@ -72,6 +72,10 @@ _VALUES: dict[tuple[str, str], object] = {
     ("ambient_occlusion", "power"): 2.0,
     ("temporal", "enabled"): False,
     ("temporal", "blend_weight"): 0.25,
+    ("reduce_canvas_resolution_while_moving", "pixel_ratio"): 0.5,
+    ("reduce_canvas_resolution_while_moving", "camera_3d"): True,
+    ("reduce_canvas_resolution_while_moving", "camera_2d"): True,
+    ("reduce_canvas_resolution_while_moving", "dims"): True,
 }
 
 

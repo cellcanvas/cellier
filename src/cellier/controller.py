@@ -991,6 +991,10 @@ def _manager_setter(name: str) -> Callable[[Any, Any], None]:
     return _apply
 
 
+def _nothing_to_push(_controller, _value) -> None:
+    """Route a field whose config object the canvases read themselves."""
+
+
 def _reapply_outline(controller, _value) -> None:
     """Route a field to a whole-section re-apply of the outline config."""
     controller._render_manager.apply_outline_config()
@@ -1083,10 +1087,23 @@ _RENDER_CONFIG_ROUTES: dict[tuple[str, str], _RenderConfigRoute] = {
     ("temporal", "blend_weight"): _RenderConfigRoute(
         _manager_setter("temporal_blend_weight")
     ),
+    # -- Fewer canvas pixels while moving.  Each canvas reads the config before
+    # every frame, so there is nothing to push.
+    **{
+        ("reduce_canvas_resolution_while_moving", field): _RenderConfigRoute(
+            _nothing_to_push
+        )
+        for field in ("pixel_ratio", "camera_3d", "camera_2d", "dims")
+    },
 }
 
 #: The sections ``update_render_config_field`` accepts.
-RENDER_CONFIG_SECTIONS: tuple[str, ...] = ("outline", "ambient_occlusion", "temporal")
+RENDER_CONFIG_SECTIONS: tuple[str, ...] = (
+    "outline",
+    "ambient_occlusion",
+    "temporal",
+    "reduce_canvas_resolution_while_moving",
+)
 
 #: Every field ``update_render_config_field``'s per-visual twin accepts.
 #:
@@ -1470,6 +1487,9 @@ class CellierController:
         self._plane_gizmos: dict[UUID, PlaneGizmoController] = {}
         # Paint sessions that have not ended, or are still saving.
         self._paint_sessions: dict[UUID, AbstractPaintController] = {}
+        # Called at the start of ``close``: what has the viewer on the screen
+        # takes it off.
+        self._close_callbacks: list[Callable[[], None]] = []
         # The source to stamp on the state event of a gizmo closed on
         # request, and whether one is being replaced (no event for the old).
         self._plane_gizmo_source: UUID | None = None
@@ -12085,7 +12105,8 @@ class CellierController:
         Parameters
         ----------
         section :
-            ``"outline"``, ``"ambient_occlusion"`` or ``"temporal"``.
+            ``"outline"``, ``"ambient_occlusion"``, ``"temporal"`` or
+            ``"reduce_canvas_resolution_while_moving"``.
         field :
             Dotted attribute path within the section, e.g. ``"power"`` or
             ``"selection.inward_thickness"``.
@@ -15171,6 +15192,10 @@ class CellierController:
         # First: a paint session that is saving needs the viewer as it is.
         for session in list(self._paint_sessions.values()):
             session._viewer_closing()
+        # Then off the screen, while the canvases are still there to take out.
+        for callback in list(self._close_callbacks):
+            callback()
+        self._close_callbacks.clear()
         # Both of these cancel rather than await: close is synchronous, so a
         # task only observes its CancelledError once the loop runs again.  What
         # is guaranteed here is that nothing stays tracked and nothing is left

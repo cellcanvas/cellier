@@ -28,7 +28,7 @@ from cellier.convenience import (
     LoadingIndicator,
     Viewer,
     axis_values_from_viewer,
-    run,
+    run_qt,
 )
 from cellier.convenience.gui import build_canvas_widget
 from cellier.data import ChannelColumn, DownsampledAxis, build_levels
@@ -116,7 +116,7 @@ def main() -> None:
         center=build_canvas_widget(viewer, sliders),
         right_dock=AppearanceControls(),
     )
-    run(viewer, layout, fit="ready")
+    run_qt(viewer, layout, fit="ready")
 
 
 if __name__ == "__main__":

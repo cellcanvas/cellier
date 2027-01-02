@@ -58,7 +58,7 @@ model, by axis id, so a saved viewer keeps it.
 Every fit of the 3D camera uses it:
 
 - `viewer.fit_camera()` and `controller.fit_camera(scene_id)`;
-- the fit `run(viewer, layout, fit="ready")` makes once the first view has
+- the fit `run_qt(viewer, layout, fit="ready")` makes once the first view has
   loaded;
 - the first time a canvas that started in 2D switches to 3D.
 

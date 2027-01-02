@@ -18,18 +18,25 @@ from cellier.gui._render_controls import (
     RENDER_SECTION_TITLES,
 )
 
-_SECTIONS = ("ambient_occlusion", "outline", "temporal")
+_SECTIONS = (
+    "ambient_occlusion",
+    "outline",
+    "temporal",
+    "reduce_canvas_resolution_while_moving",
+)
 
 
 def _qt_panel(section: str):
     from cellier.gui.qt.render import (
         QtAmbientOcclusionControls,
         QtOutlineControls,
+        QtReduceResolutionControls,
         QtTemporalControls,
     )
     from cellier.render._config import (
         AmbientOcclusionConfig,
         OutlineConfig,
+        ReduceCanvasResolutionConfig,
         TemporalAccumulationConfig,
     )
 
@@ -37,6 +44,8 @@ def _qt_panel(section: str):
         return QtAmbientOcclusionControls(AmbientOcclusionConfig())
     if section == "outline":
         return QtOutlineControls(OutlineConfig())
+    if section == "reduce_canvas_resolution_while_moving":
+        return QtReduceResolutionControls(ReduceCanvasResolutionConfig())
     return QtTemporalControls(TemporalAccumulationConfig())
 
 
@@ -44,11 +53,13 @@ def _anywidget_panel(section: str):
     from cellier.gui.anywidget.render import (
         AnywidgetAmbientOcclusionControls,
         AnywidgetOutlineControls,
+        AnywidgetReduceResolutionControls,
         AnywidgetTemporalControls,
     )
     from cellier.render._config import (
         AmbientOcclusionConfig,
         OutlineConfig,
+        ReduceCanvasResolutionConfig,
         TemporalAccumulationConfig,
     )
 
@@ -56,6 +67,8 @@ def _anywidget_panel(section: str):
         return AnywidgetAmbientOcclusionControls(AmbientOcclusionConfig())
     if section == "outline":
         return AnywidgetOutlineControls(OutlineConfig())
+    if section == "reduce_canvas_resolution_while_moving":
+        return AnywidgetReduceResolutionControls(ReduceCanvasResolutionConfig())
     return AnywidgetTemporalControls(TemporalAccumulationConfig())
 
 

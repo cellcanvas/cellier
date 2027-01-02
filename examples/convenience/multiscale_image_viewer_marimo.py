@@ -60,7 +60,7 @@ def _():
         Layout,
         Viewer,
         axis_values_from_viewer,
-        display,
+        show_notebook,
     )
     from cellier.convenience.gui import (
         BoundingBoxControl,
@@ -91,7 +91,7 @@ def _():
         Viewer,
         axis_values_from_viewer,
         build_canvas_widget,
-        display,
+        show_notebook,
         np,
         tempfile,
         ts,
@@ -257,8 +257,8 @@ def _(axis_values_from_viewer, build_canvas_widget, viewer):
 
 
 @app.cell
-def _(AppearanceControls, Layout, canvas_view, display, viewer):
-    display(
+def _(AppearanceControls, Layout, canvas_view, show_notebook, viewer):
+    show_notebook(
         viewer,
         Layout(
             center=canvas_view,

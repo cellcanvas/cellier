@@ -115,7 +115,9 @@ class MultiscaleGaussianSplatAppearance(CellierEventedModel):
         coarser, unless ``render_config.loading.intermediate_offsets`` says
         otherwise.  ``"half_resolution"`` adds up at half the pixels on each
         axis; ``"full"`` changes nothing.  A 2D view never changes level:
-        there ``"coarse"`` is ``"half_resolution"``.
+        there ``"coarse"`` is ``"half_resolution"``.  With
+        ``RenderManagerConfig.reduce_canvas_resolution_while_moving`` on, the
+        half is of the canvas's fewer pixels.
     settled_lod_bias : float
         Over 1 draws coarser levels, under 1 finer ones.  Default 1.
     force_level : int or None

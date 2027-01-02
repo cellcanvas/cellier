@@ -32,7 +32,7 @@ from cellier.convenience import (
     MultiscaleImageControlsConfig,
     Viewer,
     axis_values_from_viewer,
-    run,
+    run_qt,
 )
 from cellier.convenience.gui import build_canvas_widget
 from cellier.data.image._zarr_multiscale_store import MultiscaleZarrDataStore
@@ -269,7 +269,7 @@ def main() -> None:
     # The gizmo needs the plane on screen: add it once the first data is drawn.
     viewer.on_ready(lambda: viewer.add_clipping_plane_gizmo(visual, plane))
 
-    run(viewer, layout, fit="ready")
+    run_qt(viewer, layout, fit="ready")
 
 
 if __name__ == "__main__":

@@ -39,7 +39,7 @@ from cellier.convenience import (
     Layout,
     Viewer,
     axis_values_from_viewer,
-    run,
+    run_qt,
 )
 from cellier.convenience.gui import build_canvas_widget
 from cellier.data.image._image_memory_store import ImageMemoryStore
@@ -83,4 +83,4 @@ canvas_widget = build_canvas_widget(viewer, axis_values)
 # Launch
 # ---------------------------------------------------------------------------
 
-run(viewer, Layout.single(canvas_widget), fit="ready")
+run_qt(viewer, Layout.single(canvas_widget), fit="ready")

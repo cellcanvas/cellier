@@ -25,7 +25,7 @@ a populated ``Viewer`` or ``OrthoViewer``.  Everything else is up to you.
 
 Two rules, both of which follow from the script running with no display:
 
-1. **Do not call** ``launch`` / ``show`` / ``display``.  They open a window and
+1. **Do not call** ``run_qt`` / ``show_qt`` / ``show_notebook``.  They open a window and
    block; the capture script wants the viewer object, not a running app.
 2. **Do not add a canvas or reslice.**  The script does both -- it gives every
    scene a canvas (data loading is planned per canvas, so a scene without one

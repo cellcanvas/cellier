@@ -23,7 +23,7 @@ from cellier.convenience import (
     Layout,
     Viewer,
     axis_values_from_viewer,
-    run,
+    run_qt,
 )
 from cellier.convenience.gui import build_canvas_widget
 from cellier.data import ImageMemoryStore
@@ -96,4 +96,4 @@ layout = Layout(
 viewer.on_ready(lambda: viewer.add_clipping_plane_gizmo(visual, planes[0]))
 
 if __name__ == "__main__":
-    run(viewer, layout, fit="ready")
+    run_qt(viewer, layout, fit="ready")

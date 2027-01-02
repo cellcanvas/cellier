@@ -27,7 +27,7 @@ from cellier.convenience import (
     OrthoViewer,
     RenderPlanesControl,
     axis_values_from_ortho,
-    run,
+    run_qt,
 )
 from cellier.convenience.gui import build_ortho_grid_widget
 from cellier.data.image._zarr_multiscale_store import MultiscaleZarrDataStore
@@ -158,4 +158,4 @@ layout = Layout(
 )
 
 if __name__ == "__main__":
-    run(viewer, layout, fit="ready")
+    run_qt(viewer, layout, fit="ready")

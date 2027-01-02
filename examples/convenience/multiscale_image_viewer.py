@@ -46,7 +46,7 @@ from cellier.convenience import (
     Layout,
     Viewer,
     axis_values_from_viewer,
-    run,
+    run_qt,
 )
 from cellier.convenience.gui import (
     BoundingBoxControl,
@@ -193,7 +193,7 @@ canvas_view = build_canvas_widget(viewer, axis_values)
 # Run
 # ---------------------------------------------------------------------------
 
-run(
+run_qt(
     viewer,
     Layout(
         center=canvas_view,

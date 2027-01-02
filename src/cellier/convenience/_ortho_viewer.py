@@ -462,7 +462,7 @@ class OrthoViewer(ControlsRegistryMixin, RenderSettingsMixin):
         from Python; now it can say whether it is waiting for the canvas to
         reach the browser, waiting for a first frame, loading data, or done.
 
-        ``StartupState.IDLE`` until ``display``/``launch``/``show`` runs.
+        ``StartupState.IDLE`` until the viewer is shown.
         """
         tracker = getattr(self, "_startup", None)
         return StartupState.IDLE if tracker is None else tracker.state
@@ -549,8 +549,8 @@ class OrthoViewer(ControlsRegistryMixin, RenderSettingsMixin):
         The per-scene counterpart of `on_ready`, which waits for *all*
         of them.  Fires once; immediately if that scene is already ready.
 
-        Must be called after ``display``/``launch``, which is when the
-        startup tracker exists.
+        Must be called after the viewer is shown, which is when the startup
+        tracker exists.
 
         Parameters
         ----------
@@ -583,9 +583,9 @@ class OrthoViewer(ControlsRegistryMixin, RenderSettingsMixin):
         For a progress bar over a slow or remote dataset, where the gap
         between "shown" and "loaded" is long enough to need reporting.
 
-        Must be called after ``display``/``show``/``launch``, which is when
-        the startup tracker exists.  ``launch`` blocks until the window
-        closes, so with it register from code that runs in the event loop.
+        Must be called after the viewer is shown, which is when the startup
+        tracker exists.  ``run_qt`` waits until the window is closed, so with
+        it register from code that runs in the event loop.
 
         Parameters
         ----------
@@ -616,12 +616,11 @@ class OrthoViewer(ControlsRegistryMixin, RenderSettingsMixin):
 
         Stalling is not an error -- slow remote data legitimately takes a
         while -- it is the cue that something is worth looking at.  The
-        window is 30 s by default.  ``display(..., stall_timeout=)`` tunes it
-        (``None`` turns the check off); ``run``, ``launch`` and ``show`` take
-        no ``stall_timeout`` and always use the default.
+        window is 30 s by default; the ``stall_timeout`` of the function that
+        shows the viewer tunes it, and ``None`` turns the check off.
 
-        Must be called after ``display``/``show``/``launch``, which is when
-        the startup tracker exists.
+        Must be called after the viewer is shown, which is when the startup
+        tracker exists.
 
         Parameters
         ----------
@@ -792,7 +791,7 @@ class OrthoViewer(ControlsRegistryMixin, RenderSettingsMixin):
             if not canvas_ids:
                 return (600, 600)
             view = self._controller.get_canvas_view(canvas_ids[0])
-            sizes.add(tuple(int(v) for v in view.widget.get_physical_size()))
+            sizes.add(tuple(int(v) for v in view.full_physical_size))
         if len(sizes) != 1:
             return (600, 600)
         return sizes.pop()
@@ -804,15 +803,14 @@ class OrthoViewer(ControlsRegistryMixin, RenderSettingsMixin):
     def on_ready(self, callback: Callable[[], None]) -> SubscriptionHandle:
         """Register a callback fired once *all* panels' startup data is on the GPU.
 
-        The callback runs after the initial reslice triggered by
-        `launch` / `show`
-        has committed every visual across all four panel scenes.  Use it to
+        The callback runs after the initial reslice of showing the viewer has
+        committed every visual across all four panel scenes.  Use it to
         hide a loading indicator, capture a screenshot, or enable controls once
         the first view is fully loaded.
 
         Fires once, on the first startup.  Register it before or after
-        ``display``/``launch``/``show``: before startup has finished it
-        waits, and after that it runs at once.  For one panel, use
+        showing the viewer: before startup has finished it waits, and after
+        that it runs at once.  For one panel, use
         `on_scene_ready`.
 
         Parameters
@@ -935,8 +933,8 @@ class OrthoViewer(ControlsRegistryMixin, RenderSettingsMixin):
         them (saved in ``"2d"`` with the 3D panel's planes moved, loaded
         with ``"all"``) is refused.
 
-        Each panel camera starts at its saved pose, which ``launch`` /
-        ``show`` / ``display`` keep with their default ``fit=None``.
+        Each panel camera starts at its saved pose, which ``run_qt``,
+        ``show_qt`` and ``show_notebook`` keep with their default ``fit=None``.
 
         Parameters
         ----------

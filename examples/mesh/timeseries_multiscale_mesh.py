@@ -23,7 +23,7 @@ from uuid import uuid4
 
 import numpy as np
 
-from cellier.convenience import AppearanceControls, Layout, Viewer, run
+from cellier.convenience import AppearanceControls, Layout, Viewer, run_qt
 from cellier.convenience.gui import (
     BoundingBoxControl,
     DatasetInfoControl,
@@ -254,7 +254,7 @@ viewer.controller.update_slice_indices(viewer.scene.id, {0: 0.0, 1: start_z})
 # ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
-    run(
+    run_qt(
         viewer,
         Layout(center=canvas_widget, left_dock=AppearanceControls()),
         fit="ready",

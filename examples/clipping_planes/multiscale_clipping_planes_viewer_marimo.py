@@ -82,7 +82,7 @@ def _():
         MeshSectionControl,
         Viewer,
         axis_values_from_viewer,
-        display,
+        show_notebook,
     )
     from cellier.convenience.gui import build_canvas_widget
     from cellier.data.image._zarr_multiscale_store import MultiscaleZarrDataStore
@@ -125,7 +125,7 @@ def _():
         axis_values_from_viewer,
         binary_blobs,
         build_canvas_widget,
-        display,
+        show_notebook,
         label,
         marching_cubes,
         np,
@@ -315,7 +315,7 @@ def _(
     Viewer,
     axis_values_from_viewer,
     build_canvas_widget,
-    display,
+    show_notebook,
     image_store,
     labels_store,
     mesh_store,
@@ -405,7 +405,7 @@ def _(
     for _visual in (image_visual, labels_visual, mesh_visual):
         _visual.aabb.enabled = True
 
-    display(
+    show_notebook(
         viewer,
         Layout(
             center=build_canvas_widget(

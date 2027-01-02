@@ -1081,6 +1081,10 @@ class RenderManager:
         )
         canvas_view.set_update_mode(self._config.update_mode)
         canvas_view.set_max_fps(self._config.max_fps)
+        canvas_view.set_reduce_resolution(
+            self._config.reduce_canvas_resolution_while_moving
+        )
+        canvas_view.dims_scrubbing = scene_id in self._dims_scrubbing
         # Apply temporal config to the canvas's accumulation pass.  The pass
         # stays off in 2D whatever the config says.
         canvas_view._accum_pass.blend_weight = self._config.temporal.blend_weight
@@ -1899,6 +1903,8 @@ class RenderManager:
             self._dims_scrubbing.add(scene_id)
         else:
             self._dims_scrubbing.discard(scene_id)
+        for canvas_view in self._find_canvases_for_scene(scene_id):
+            canvas_view.dims_scrubbing = scrubbing
 
     def set_visual_lod(self, visual_id: UUID, lod: Any) -> None:
         """Hand a visual its level-of-detail settings; ignored if it has none."""

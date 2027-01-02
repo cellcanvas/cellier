@@ -147,6 +147,7 @@ class _QtBackend:
         from cellier.gui.qt.render import (
             QtAmbientOcclusionControls,
             QtOutlineControls,
+            QtReduceResolutionControls,
             QtTemporalControls,
         )
 
@@ -154,6 +155,7 @@ class _QtBackend:
             "outline": QtOutlineControls,
             "ambient_occlusion": QtAmbientOcclusionControls,
             "temporal": QtTemporalControls,
+            "reduce_canvas_resolution_while_moving": QtReduceResolutionControls,
         }
         return panel_types[section](config, **kwargs)
 
@@ -221,6 +223,7 @@ class _AnywidgetBackend:
         from cellier.gui.anywidget.render import (
             AnywidgetAmbientOcclusionControls,
             AnywidgetOutlineControls,
+            AnywidgetReduceResolutionControls,
             AnywidgetTemporalControls,
         )
 
@@ -228,6 +231,9 @@ class _AnywidgetBackend:
             "outline": AnywidgetOutlineControls,
             "ambient_occlusion": AnywidgetAmbientOcclusionControls,
             "temporal": AnywidgetTemporalControls,
+            "reduce_canvas_resolution_while_moving": (
+                AnywidgetReduceResolutionControls
+            ),
         }
         return panel_types[section](config, **kwargs)
 
@@ -236,11 +242,17 @@ class _AnywidgetBackend:
         from cellier.convenience.gui._canvas import AnywidgetCanvasView
         from cellier.gui.anywidget._dims_panel import AnywidgetDimsPanel
 
-        dims = AnywidgetDimsPanel.from_scene(scene, axis_values)
+        def make_dims(toggle_axes: tuple | None = None) -> AnywidgetDimsPanel:
+            return AnywidgetDimsPanel.from_scene(
+                scene, axis_values, toggle_axes=toggle_axes
+            )
+
         return AnywidgetCanvasView(
             canvas=canvas_view.widget,
-            dims=dims,
+            dims=make_dims(),
             canvas_size=kwargs.get("canvas_size") or (600, 600),
+            canvas_view=canvas_view,
+            make_dims=make_dims,
         )
 
 

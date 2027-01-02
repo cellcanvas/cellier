@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from cellier.controller import CellierController
     from cellier.convenience._hosts import LayoutHost
@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from cellier.gui._constants import GuiName
     from cellier.gui.anywidget._dims_panel import AnywidgetDimsPanel
     from cellier.gui.qt import QtCanvasWidget
+    from cellier.render.canvas_view import CanvasView
     from cellier.scene.scene import Scene
     from cellier.transform import AxisRef
 
@@ -50,11 +51,24 @@ class AnywidgetCanvasView:
     canvas_size : tuple[int, int]
         The CSS pixel size the canvas was constructed with.  Reused by
         `compose` as the column's responsive min-width floor.
+    canvas_view : CanvasView or None
+        The render layer's view of the canvas.
+    make_dims : callable or None
+        Builds the dims panel again, given the old one's ``toggle_axes``.
+        With it, a closed view can be composed again.
+    connect_dims : callable or None
+        Called with each dims panel this view builds after the first, to
+        connect it to the bus.
     """
 
     canvas: object
     dims: AnywidgetDimsPanel
     canvas_size: tuple[int, int] = (600, 600)
+    canvas_view: CanvasView | None = None
+    make_dims: Callable[[tuple | None], AnywidgetDimsPanel] | None = None
+    connect_dims: Callable[[AnywidgetDimsPanel], None] | None = None
+    _column: object = field(default=None, init=False, repr=False)
+    _closed: bool = field(default=False, init=False, repr=False)
 
     @property
     def dims_control(self) -> AnywidgetDimsPanel:
@@ -70,15 +84,42 @@ class AnywidgetCanvasView:
         """Arrange canvas above dims, floored at ``canvas_size[0]``.
 
         Called by the viewer's layout, which supplies *host* (an internal
-        layout backend); not meant to be called from user code.
+        layout backend); not meant to be called from user code.  After
+        `close` it builds a new dims panel for the same canvas.
         """
-        return host.stack(
+        if self._closed:
+            if self.make_dims is None:
+                raise RuntimeError(
+                    "This canvas view was closed and cannot build its dims panel "
+                    "again; make a new one with build_canvas_widget()."
+                )
+            self.dims = self.make_dims(self.dims.toggle_axes)
+            self._closed = False
+            if self.connect_dims is not None:
+                self.connect_dims(self.dims)
+        self._column = host.stack(
             [host.leaf(self.canvas), host.leaf(self.dims)],
             min_width=self.canvas_size[0],
         )
+        return self._column
 
     def close(self) -> None:
-        """Unsubscribe the dims panel from the bus."""
+        """Take the canvas out and unsubscribe the dims panel from the bus.
+
+        The canvas belongs to the viewer: it stays as it is, and `compose`
+        shows it again.
+        """
+        if self._closed:
+            return
+        self._closed = True
+        # A Jupyter box closes its children with itself.  marimo's stacks are
+        # plain output and have none.
+        column, self._column = self._column, None
+        children = getattr(column, "children", None)
+        if children is not None:
+            column.children = [child for child in children if child is not self.canvas]
+        if self.canvas_view is not None:
+            self.canvas_view.front_end_closed()
         self.dims.close()
 
 
@@ -172,10 +213,13 @@ def build_canvas_view(
         axis_values,
         canvas_size=canvas_size,
     )
-    controller.connect_widget(
-        view.dims_control,
-        subscription_specs=view.dims_control.subscription_specs(),
-    )
+
+    def connect_dims(dims) -> None:
+        controller.connect_widget(dims, subscription_specs=dims.subscription_specs())
+
+    connect_dims(view.dims_control)
+    # Closed and shown again, the view has a new dims control.
+    view.connect_dims = connect_dims
     return view
 
 
@@ -319,4 +363,7 @@ def _ensure_qapplication(gui: str) -> None:
 
     from PySide6.QtWidgets import QApplication
 
-    QApplication.instance() or QApplication([sys.argv[0]])
+    from cellier.convenience._launch import MADE_BY_CELLIER
+
+    if QApplication.instance() is None:
+        QApplication([sys.argv[0]]).setProperty(MADE_BY_CELLIER, True)

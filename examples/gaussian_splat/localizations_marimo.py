@@ -39,7 +39,7 @@ def _():
         LoadingIndicator,
         Viewer,
         axis_values_from_viewer,
-        display,
+        show_notebook,
     )
     from cellier.convenience.gui import build_canvas_widget
     from cellier.data import ChannelColumn, DownsampledAxis, build_levels
@@ -64,7 +64,7 @@ def _():
         axis_values_from_viewer,
         build_canvas_widget,
         build_levels,
-        display,
+        show_notebook,
         np,
         spatial_axes,
     )
@@ -155,12 +155,14 @@ def _(
     Layout,
     axis_values_from_viewer,
     build_canvas_widget,
-    display,
+    show_notebook,
     viewer,
 ):
     sliders = axis_values_from_viewer(viewer, step_size={"z": 20.0})
     canvas = build_canvas_widget(viewer, sliders, canvas_size=(640, 560))
-    display(viewer, Layout(center=canvas, right_dock=AppearanceControls()), fit="ready")
+    show_notebook(
+        viewer, Layout(center=canvas, right_dock=AppearanceControls()), fit="ready"
+    )
     return
 
 

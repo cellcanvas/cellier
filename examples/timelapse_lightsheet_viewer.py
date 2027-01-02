@@ -48,7 +48,7 @@ from cellier.convenience import (
     Viewer,
     VStack,
     axis_values_from_viewer,
-    run,
+    run_qt,
 )
 from cellier.convenience.gui import build_canvas_widget
 from cellier.data import (
@@ -601,7 +601,7 @@ def main(argv: list[str] | None = None) -> None:
     """Build and show the viewer."""
     args = parse_args(argv)
     viewer = build_viewer(args.dataset_root)
-    run(viewer, build_layout(viewer), fit="ready")
+    run_qt(viewer, build_layout(viewer), fit="ready")
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Literal
 if TYPE_CHECKING:
     from sidecar import Sidecar
 
-    from cellier.convenience._launch import DisplayHandle
+    from cellier.convenience._launch import NotebookViewerHandle
 
 SidecarAnchor = Literal[
     "right",
@@ -32,7 +32,7 @@ class SidecarOptions:
     """Config for opening an anywidget viewer in a ``jupyterlab-sidecar`` tab.
 
     Passed as the ``sidecar=`` argument to
-    `display`.  Mirrors the constructor of
+    `show_notebook`.  Mirrors the constructor of
     ``sidecar.Sidecar``.
 
     Parameters
@@ -44,15 +44,15 @@ class SidecarOptions:
         Placement of the sidecar panel. ``"right"`` (default) docks in the
         existing right-hand panel; the ``"split-*"`` / ``"tab-*"`` values open
         a new, freely re-arrangeable JupyterLab panel instead.
-    ref : SidecarOptions, DisplayHandle, or None
+    ref : SidecarOptions, NotebookViewerHandle, or None
         Anchor the new sidecar relative to another sidecar's panel instead of
-        the notebook.  Pass the `DisplayHandle`
-        returned by a previous ``display(..., sidecar=...)`` call.
+        the notebook.  Pass the `NotebookViewerHandle`
+        returned by a previous ``show_notebook(..., sidecar=...)`` call.
     """
 
     title: str | None = "Cellier"
     anchor: SidecarAnchor = "right"
-    ref: SidecarOptions | DisplayHandle | None = None
+    ref: SidecarOptions | NotebookViewerHandle | None = None
 
 
 def resolve_sidecar(sidecar: bool | SidecarOptions) -> Sidecar:
@@ -82,16 +82,16 @@ def resolve_sidecar(sidecar: bool | SidecarOptions) -> Sidecar:
     ref = options.ref
     if isinstance(ref, SidecarOptions):
         raise TypeError(
-            "SidecarOptions.ref must be a DisplayHandle from a previous "
-            "display(..., sidecar=...) call, or a raw sidecar.Sidecar -- "
+            "SidecarOptions.ref must be a NotebookViewerHandle from a previous "
+            "show_notebook(..., sidecar=...) call, or a raw sidecar.Sidecar -- "
             "not another SidecarOptions."
         )
     if ref is not None and not isinstance(ref, Sidecar):
-        # Assume a DisplayHandle; pull its live Sidecar instance off it.
+        # Assume a NotebookViewerHandle; pull its live Sidecar instance off it.
         ref = ref._sidecar
         if ref is None:
             raise ValueError(
-                "SidecarOptions.ref points to a DisplayHandle that was not "
+                "SidecarOptions.ref points to a NotebookViewerHandle that was not "
                 "itself displayed with sidecar=..."
             )
 

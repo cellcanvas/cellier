@@ -32,7 +32,7 @@ from cellier.convenience import (
     Layout,
     OrthoViewer,
     axis_values_from_ortho,
-    run,
+    run_qt,
 )
 from cellier.convenience.gui import build_ortho_grid_widget
 from cellier.data.image._image_memory_store import ImageMemoryStore
@@ -79,4 +79,4 @@ canvas_widgets = build_ortho_grid_widget(viewer, axis_values)
 # Launch
 # ---------------------------------------------------------------------------
 
-run(viewer, Layout(center=canvas_widgets), fit="ready")
+run_qt(viewer, Layout(center=canvas_widgets), fit="ready")

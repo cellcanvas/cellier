@@ -73,7 +73,7 @@ from cellier.gui._dims import initial_slice_indices as seed_slice_indices
 from cellier.gui._image_controls import MIN_TRACK_WIDTH_PX
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping
+    from collections.abc import Callable, Collection, Mapping
 
     from cellier.events import (
         DimsChangedEvent,
@@ -488,6 +488,11 @@ class QtDimsControl:
         return self._container
 
     @property
+    def toggle_axes(self) -> tuple[tuple[int, ...], tuple[int, ...]] | None:
+        """``(axes_2d, axes_3d)`` of the 2D/3D toggle, or ``None`` without one."""
+        return self._editor.toggle_axes
+
+    @property
     def slider_axes(self) -> tuple[int, ...] | None:
         """The world axes that get a slider when not displayed.
 
@@ -731,7 +736,14 @@ class QtCanvasWidget:
         An already-constructed ``QtDimsControl`` instance.
     parent :
         Optional Qt parent widget.
+    make_dims : callable or None
+        Builds the dims control again, given the old one's ``toggle_axes``.
+        With it, a closed widget can be put in another layout.
     """
+
+    #: Called with each dims control this widget builds after the first, to
+    #: connect it to the bus.
+    connect_dims: Callable[[QtDimsControl], None] | None = None
 
     def __init__(
         self,
@@ -739,7 +751,15 @@ class QtCanvasWidget:
         dims_control: QtDimsControl,
         *,
         parent: QWidget | None = None,
+        make_dims: Callable[[tuple | None], QtDimsControl] | None = None,
     ) -> None:
+        self._canvas_view = canvas_view
+        self._make_dims = make_dims
+        self._closed = False
+        self._arrange(dims_control, parent)
+
+    def _arrange(self, dims_control: QtDimsControl, parent: QWidget | None) -> None:
+        """Put the canvas above *dims_control* in a new container."""
         self._dims_control = dims_control
 
         self._container = QWidget(parent)
@@ -751,12 +771,14 @@ class QtCanvasWidget:
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        canvas_qt_widget = canvas_view.widget
+        canvas_qt_widget = self._canvas_view.widget
         canvas_qt_widget.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
         )
         layout.addWidget(canvas_qt_widget, stretch=1)
         layout.addWidget(dims_control.widget)
+        # A canvas taken out of a closed container is hidden.
+        canvas_qt_widget.show()
 
     @classmethod
     def from_scene_and_canvas(
@@ -796,29 +818,30 @@ class QtCanvasWidget:
             Optional Qt parent widget.
         """
         axis_values = coerce_axis_values(axis_values)
-        axis_labels_list = scene.dims.axis_labels
-        axis_labels = dict(enumerate(axis_labels_list))
 
-        selection = scene.dims.selection
-        initial_slice_indices = seed_slice_indices(selection, axis_values)
-        initial_displayed_axes = getattr(selection, "displayed_axes", ())
+        def make_dims(toggle_axes: tuple | None = None) -> QtDimsControl:
+            selection = scene.dims.selection
+            axes_2d, axes_3d = toggle_axes or scene_toggle_axes(scene)
+            return QtDimsControl(
+                scene_id=scene.id,
+                axis_values=axis_values,
+                axis_labels=dict(enumerate(scene.dims.axis_labels)),
+                initial_slice_indices=seed_slice_indices(selection, axis_values),
+                initial_displayed_axes=getattr(selection, "displayed_axes", ()),
+                slider_axes=scene.slider_axes,
+                thickness_axes=thickness_axes(scene),
+                initial_thickness=getattr(selection, "thickness", None),
+                axes_2d=axes_2d,
+                axes_3d=axes_3d,
+                parent=parent,
+            )
 
-        axes_2d, axes_3d = scene_toggle_axes(scene)
-
-        dims_control = QtDimsControl(
-            scene_id=scene.id,
-            axis_values=axis_values,
-            axis_labels=axis_labels,
-            initial_slice_indices=initial_slice_indices,
-            initial_displayed_axes=initial_displayed_axes,
-            slider_axes=scene.slider_axes,
-            thickness_axes=thickness_axes(scene),
-            initial_thickness=getattr(selection, "thickness", None),
-            axes_2d=axes_2d,
-            axes_3d=axes_3d,
+        return cls(
+            canvas_view=canvas_view,
+            dims_control=make_dims(),
             parent=parent,
+            make_dims=make_dims,
         )
-        return cls(canvas_view=canvas_view, dims_control=dims_control, parent=parent)
 
     # ── Public interface ─────────────────────────────────────────────────────
 
@@ -827,8 +850,24 @@ class QtCanvasWidget:
 
         Qt composes canvas-over-dims internally, so unlike
         ``AnywidgetCanvasView.compose`` there is nothing to arrange here.
+        After `close` it builds a new container and dims control around the
+        same canvas.
         """
+        if self._closed:
+            self._reopen()
         return host.leaf(self)
+
+    def _reopen(self) -> None:
+        if self._make_dims is None:
+            raise RuntimeError(
+                "This canvas widget was closed and cannot build its dims control "
+                "again; make a new one with build_canvas_widget()."
+            )
+        dims_control = self._make_dims(self._dims_control.toggle_axes)
+        self._closed = False
+        self._arrange(dims_control, None)
+        if self.connect_dims is not None:
+            self.connect_dims(dims_control)
 
     @property
     def widget(self) -> QWidget:
@@ -841,5 +880,21 @@ class QtCanvasWidget:
         return self._dims_control
 
     def close(self) -> None:
-        """Unsubscribe the dims control from the bus."""
+        """Take the canvas out and unsubscribe the dims control from the bus.
+
+        The canvas belongs to the viewer: it stays as it is, and `compose`
+        shows it again.
+        """
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            canvas_qt_widget = self._canvas_view.widget
+            # Not when another container has taken it since.
+            if canvas_qt_widget.parent() is self._container:
+                canvas_qt_widget.setParent(None)
+        except RuntimeError:
+            # Qt deleted it, with a window that was deleted and not closed.
+            pass
+        self._canvas_view.front_end_closed()
         self._dims_control.close()

@@ -48,7 +48,7 @@ def render_anywidget(layout: Layout, viewer: object, host: LayoutHost) -> _Rende
     A wrapper: the walk is shared with every other backend
     (``convenience.layout._walk.render_layout``).  The ``_RenderView`` is what
     differs -- on this toolkit teardown is the caller's, through the handle
-    ``display()`` returns, rather than the root window's.
+    `show_notebook` returns, rather than the root window's.
     """
     view = render_layout(layout, viewer, host)
     return _RenderView(view.root, view.closeables)

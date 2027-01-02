@@ -1230,8 +1230,8 @@ class RenderConfigChangedEvent(NamedTuple):
         ID of the event emitter (the controller, or the widget that
         requested the change).
     section : str
-        Which configuration section changed: ``"outline"``, ``"ambient_occlusion"`` or
-        ``"temporal"``.
+        Which configuration section changed: ``"outline"``, ``"ambient_occlusion"``,
+        ``"temporal"`` or ``"reduce_canvas_resolution_while_moving"``.
     config : Any
         The section's complete model *after* the change (an
         ``OutlineConfig``, an ``AmbientOcclusionConfig`` or a

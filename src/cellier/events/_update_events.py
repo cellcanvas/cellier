@@ -353,8 +353,8 @@ class RenderConfigUpdateEvent(NamedTuple):
         ``widget_id``.  The changed event the request causes carries it, so
         the sender can recognise its own edit and ignore it.
     section : str
-        The section to change: ``"outline"``, ``"ambient_occlusion"`` or
-        ``"temporal"``.
+        The section to change: ``"outline"``, ``"ambient_occlusion"``,
+        ``"temporal"`` or ``"reduce_canvas_resolution_while_moving"``.
     field : str
         Dotted path within the section, e.g. ``"power"`` or
         ``"selection.inward_thickness"`` (``OutlineConfig`` nests two layer

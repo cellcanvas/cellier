@@ -8,6 +8,7 @@ from cellier.gui.anywidget.render._base import AnywidgetRenderConfigPanel
 from cellier.gui.anywidget.render._panels import (
     AnywidgetAmbientOcclusionControls,
     AnywidgetOutlineControls,
+    AnywidgetReduceResolutionControls,
     AnywidgetTemporalControls,
 )
 from cellier.gui.anywidget.render._per_visual import (
@@ -22,6 +23,7 @@ __all__ = [
     "AnywidgetAmbientOcclusionControls",
     "AnywidgetLabelsOutlineControls",
     "AnywidgetOutlineControls",
+    "AnywidgetReduceResolutionControls",
     "AnywidgetRenderConfigPanel",
     "AnywidgetTemporalControls",
     "AnywidgetVisualOcclusionControls",

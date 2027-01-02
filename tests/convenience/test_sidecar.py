@@ -8,10 +8,11 @@ path do touch the optional ``sidecar`` package.
 from __future__ import annotations
 
 import sys
+from types import SimpleNamespace
 
 import pytest
 
-from cellier.convenience._launch import DisplayHandle
+from cellier.convenience._launch import NotebookViewerHandle
 from cellier.convenience._sidecar import SidecarOptions, resolve_sidecar
 
 # ---------------------------------------------------------------------------
@@ -21,14 +22,17 @@ from cellier.convenience._sidecar import SidecarOptions, resolve_sidecar
 
 def test_ref_as_sidecar_options_raises_type_error():
     opts = SidecarOptions(ref=SidecarOptions())
-    with pytest.raises(TypeError, match="must be a DisplayHandle"):
+    with pytest.raises(TypeError, match="must be a NotebookViewerHandle"):
         resolve_sidecar(opts)
 
 
 def test_ref_handle_without_sidecar_raises_value_error():
-    handle = DisplayHandle(object(), object())  # _sidecar is None
+    viewer = SimpleNamespace(controller=SimpleNamespace(_close_callbacks=[]))
+    view = SimpleNamespace(close=lambda: None)
+    handle = NotebookViewerHandle(viewer, view, host=None, cell_value=None)
     with pytest.raises(ValueError, match=r"not\s+itself displayed with sidecar"):
         resolve_sidecar(SidecarOptions(ref=handle))
+    handle.close()
 
 
 # ---------------------------------------------------------------------------

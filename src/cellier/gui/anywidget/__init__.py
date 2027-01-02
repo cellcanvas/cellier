@@ -17,6 +17,7 @@ from cellier.gui.anywidget._loop import CellierAnyWidget
 from cellier.gui.anywidget.render import (
     AnywidgetAmbientOcclusionControls,
     AnywidgetOutlineControls,
+    AnywidgetReduceResolutionControls,
     AnywidgetRenderConfigPanel,
     AnywidgetTemporalControls,
 )
@@ -27,6 +28,7 @@ __all__ = [
     "AnywidgetDatasetInfo",
     "AnywidgetDimsPanel",
     "AnywidgetOutlineControls",
+    "AnywidgetReduceResolutionControls",
     "AnywidgetRenderConfigPanel",
     "AnywidgetSlot",
     "AnywidgetTemporalControls",

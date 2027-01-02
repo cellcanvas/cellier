@@ -195,6 +195,19 @@ def _mesh_store():
     )
 
 
+def _canvases(before) -> int:
+    """How many canvases are left since *before*, if nothing else is."""
+    from ipywidgets.widgets.widget import _instances
+
+    from cellier.gui.anywidget._canvas import AnywidgetCanvas
+
+    left = [_instances[key] for key in _widget_registry() - before]
+    canvases = [widget for widget in left if isinstance(widget, AnywidgetCanvas)]
+    others = set(left) - set(canvases) - {canvas.layout for canvas in canvases}
+    assert not others
+    return len(canvases)
+
+
 _RANGES = dict.fromkeys(range(3), ContinuousAxisValues(min=0.0, max=2.0))
 
 
@@ -205,7 +218,7 @@ def test_closing_a_displayed_viewer_releases_every_widget():
         AppearanceControls,
         Layout,
         Viewer,
-        display,
+        show_notebook,
     )
     from cellier.convenience.gui import build_canvas_widget
     from cellier.visuals._mesh_memory import MeshFlatAppearance
@@ -221,7 +234,7 @@ def test_closing_a_displayed_viewer_releases_every_widget():
         appearance=MeshFlatAppearance(),
         controls=panel("mesh"),
     )
-    handle = display(
+    handle = show_notebook(
         viewer,
         Layout(
             center=build_canvas_widget(viewer, _RANGES, canvas_size=(120, 120)),
@@ -231,10 +244,13 @@ def test_closing_a_displayed_viewer_releases_every_widget():
         host="jupyter",
     )
 
-    assert _widget_registry() - before, "sanity: display() built some widgets"
+    assert _widget_registry() - before, "sanity: show_notebook() built some widgets"
 
     handle.close()
+    # The canvases are the viewer's, which can be shown again.
+    assert _canvases(before) == 1
 
+    viewer.controller.close()
     assert _widget_registry() - before == set()
 
 
@@ -245,7 +261,7 @@ def test_closing_an_ortho_viewer_releases_every_widget():
         AppearanceControls,
         Layout,
         OrthoViewer,
-        display,
+        show_notebook,
     )
     from cellier.convenience.gui import build_ortho_grid_widget
     from cellier.visuals._mesh_memory import MeshFlatAppearance
@@ -259,7 +275,7 @@ def test_closing_an_ortho_viewer_releases_every_widget():
         appearance=MeshFlatAppearance(),
         controls=panel("mesh"),
     )
-    handle = display(
+    handle = show_notebook(
         ortho,
         Layout(
             center=build_ortho_grid_widget(ortho, _RANGES, canvas_size=(80, 80)),
@@ -270,7 +286,10 @@ def test_closing_an_ortho_viewer_releases_every_widget():
     )
 
     handle.close()
+    # The canvases are the viewer's, which can be shown again.
+    assert _canvases(before) == 4
 
+    ortho.controller.close()
     assert _widget_registry() - before == set()
 
 
@@ -320,7 +339,7 @@ def test_a_container_closes_the_subtree_it_composed():
 #
 # Qt has no process-global widget table, so the ipywidgets problem does not
 # arise -- but the *asymmetry* did: the anywidget path hands back a
-# ``DisplayHandle`` whose ``close()`` unsubscribes the controls it built, while
+# handle whose ``close()`` unsubscribes the controls it built, while
 # the Qt path handed back a bare window and nothing else, so its controls
 # stayed subscribed (and kept receiving events) for as long as the controller
 # lived.

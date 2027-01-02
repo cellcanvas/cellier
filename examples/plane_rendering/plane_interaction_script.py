@@ -31,7 +31,7 @@ from cellier.convenience import (
     RenderPlanesControl,
     Viewer,
     axis_values_from_viewer,
-    run,
+    run_qt,
 )
 from cellier.convenience.gui import build_canvas_widget
 from cellier.data.image._zarr_multiscale_store import MultiscaleZarrDataStore
@@ -237,4 +237,4 @@ def start_motion() -> None:
 viewer.on_ready(start_motion)
 
 if __name__ == "__main__":
-    run(viewer, layout, fit="ready")
+    run_qt(viewer, layout, fit="ready")

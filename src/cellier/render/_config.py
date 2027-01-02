@@ -314,6 +314,46 @@ class CameraConfig(CellierModel):
     settle_threshold_s: float = Field(default=DEFAULT_CAMERA_SETTLE_THRESHOLD_S, gt=0.0)
 
 
+class ReduceCanvasResolutionConfig(CellierModel):
+    """Draw the canvas with fewer pixels while something moves.
+
+    Fewer pixels draw and travel faster, and the picture is enlarged to the
+    same place on the screen.  It is drawn in full again when the motion ends.
+    Text, outlines and overlays are softer while moving too.
+
+    This is about the pixels of the **canvas**.  The resolution of the **data**
+    that is loaded while moving is another setting, a visual's
+    ``coarsest_while_moving_2d`` and ``coarsest_while_moving_3d``.  The two are
+    independent: fewer canvas pixels change no request.
+
+    Off by default.  Set it live with
+    ``CellierController.update_render_config_field(
+    "reduce_canvas_resolution_while_moving", ...)``.
+
+    Parameters
+    ----------
+    pixel_ratio : float
+        The most pixels per logical point while moving, along each side.  A
+        canvas that already has fewer keeps what it has.  At rest a canvas
+        sends its display's own number, 2 on most high resolution displays,
+        and draws with at least 2.  Gaussian splats with
+        ``half_resolution_while_moving`` halve it once more.
+    camera_3d : bool
+        Whether orbiting, panning and zooming in 3D lowers the resolution.
+    camera_2d : bool
+        Whether panning and zooming in 2D lowers it.
+    dims : bool
+        Whether dragging a dims slider lowers it, in every canvas of the scene.
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    pixel_ratio: float = Field(default=1.0, gt=0.0)
+    camera_3d: bool = False
+    camera_2d: bool = False
+    dims: bool = False
+
+
 class RenderManagerConfig(CellierModel):
     """Top-level rendering performance configuration.
 
@@ -335,6 +375,9 @@ class RenderManagerConfig(CellierModel):
         Screen-space ambient occlusion settings.  Disabled by default.
         The pass that implements it is still called SSAO -- that is the
         algorithm's name -- but the setting is named for what it does.
+    reduce_canvas_resolution_while_moving : ReduceCanvasResolutionConfig
+        Fewer canvas pixels while the camera or a slider moves.  Disabled by
+        default.
     draw_hold_ms : float
         After a dims change, how long a canvas may skip frames, keeping its
         last picture, while a visual that hides until its data loads (a
@@ -381,6 +424,9 @@ class RenderManagerConfig(CellierModel):
     outline: OutlineConfig = Field(default_factory=OutlineConfig)
     ambient_occlusion: AmbientOcclusionConfig = Field(
         default_factory=AmbientOcclusionConfig
+    )
+    reduce_canvas_resolution_while_moving: ReduceCanvasResolutionConfig = Field(
+        default_factory=ReduceCanvasResolutionConfig
     )
     draw_hold_ms: float = Field(default=50.0, ge=0.0)
     update_mode: UpdateMode = "ondemand"

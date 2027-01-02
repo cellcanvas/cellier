@@ -172,11 +172,17 @@ class RenderControls:
     Parameters
     ----------
     sections : tuple[str, ...]
-        Which panels to show, in order.  Any of ``"outline"``, ``"ambient_occlusion"``
-        and ``"temporal"``.  Defaults to all three.
+        Which panels to show, in order.  Any of ``"outline"``,
+        ``"ambient_occlusion"``, ``"temporal"`` and
+        ``"reduce_canvas_resolution_while_moving"``.  Defaults to all four.
     """
 
-    sections: tuple[str, ...] = ("ambient_occlusion", "outline", "temporal")
+    sections: tuple[str, ...] = (
+        "ambient_occlusion",
+        "outline",
+        "temporal",
+        "reduce_canvas_resolution_while_moving",
+    )
 
 
 @dataclass
@@ -184,9 +190,8 @@ class Layout:
     """Full layout specification (the model).
 
     Describes what goes in the center region and each optional dock.  Pass to
-    `display` (anywidget) or
-    `launch` / `show`
-    (Qt) to render.
+    `run_qt`, `show_qt` or `show_notebook` to show it.  A layout can be shown
+    again after it is closed.
 
     Parameters
     ----------

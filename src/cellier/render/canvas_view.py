@@ -26,6 +26,7 @@ from cellier.render._cellier_blender import (
     OUTLINE_ID_TARGET,
     ensure_extra_targets,
 )
+from cellier.render._frame_size import FrameSize
 from cellier.render._outline import OutlinePass
 from cellier.render._pick_buffer import enable_pick_texture_binding
 from cellier.render._renderer import CellierRenderer
@@ -42,7 +43,11 @@ if TYPE_CHECKING:
     from PySide6.QtWidgets import QWidget
 
     from cellier.events._bus import EventBus
-    from cellier.render._config import AmbientOcclusionConfig, UpdateMode
+    from cellier.render._config import (
+        AmbientOcclusionConfig,
+        ReduceCanvasResolutionConfig,
+        UpdateMode,
+    )
     from cellier.render._splat_pick import SplatHit
     from cellier.render._splats import SplatNode
     from cellier.render.visuals._canvas_overlay import GFXCanvasOverlay
@@ -126,6 +131,9 @@ class CanvasView:
         Whether this canvas's camera is in motion, set by the controller's
         camera tracker through ``RenderManager.set_camera_moving``.  Read by
         per-frame draw choices (a visual that draws coarse during motion).
+    dims_scrubbing : bool
+        Whether a dims slider of this canvas's scene is being dragged, set
+        through ``RenderManager.set_dims_scrubbing``.
 
     Parameters
     ----------
@@ -228,6 +236,11 @@ class CanvasView:
 
         self._canvas = self._create_canvas(parent, gui=gui, size=size)
         self._renderer = CellierRenderer(self._canvas)
+        self._frame_size = FrameSize(self._canvas, self._renderer)
+        # When to draw with fewer pixels, and whether a slider of the scene is
+        # being dragged; see ``_moving_pixel_ratio``.
+        self._reduce_resolution: ReduceCanvasResolutionConfig | None = None
+        self.dims_scrubbing: bool = False
 
         # The pick texture ships without TEXTURE_BINDING, and its usage can
         # only be raised before the first draw -- so the grant happens here
@@ -507,6 +520,14 @@ class CanvasView:
                     gui=self._gui,
                 )
             )
+
+    def front_end_closed(self) -> None:
+        """Record that the window, cell or pane this canvas was in is gone.
+
+        The canvas itself stays.  Shown again, it reports a live front end
+        once more.
+        """
+        self._connected = False
 
     @property
     def connected(self) -> bool:
@@ -1766,6 +1787,33 @@ class CanvasView:
         finally:
             self._drawing = False
 
+    @property
+    def full_physical_size(self) -> tuple[int, int]:
+        """The canvas's size in pixels at rest, also while it draws with fewer."""
+        return self._frame_size.full
+
+    def set_reduce_resolution(self, config: ReduceCanvasResolutionConfig) -> None:
+        """Draw with fewer pixels during the motions *config* turns on.
+
+        A capture ignores it.
+
+        Parameters
+        ----------
+        config : ReduceCanvasResolutionConfig
+            Read before every frame, so a field set on it later takes effect.
+        """
+        self._reduce_resolution = config
+
+    def _moving_pixel_ratio(self) -> float | None:
+        """The most pixels per point for the next frame, or ``None`` for all."""
+        config = self._reduce_resolution
+        if config is None or self.is_capture:
+            return None
+        camera = config.camera_2d if self._dim == "2d" else config.camera_3d
+        if (self.camera_moving and camera) or (self.dims_scrubbing and config.dims):
+            return config.pixel_ratio
+        return None
+
     def _draw_frame_inner(self) -> None:
         # Content changed since the last frame: the history is of a picture
         # that no longer applies.  Ahead of the render, so the stale blend
@@ -1841,6 +1889,8 @@ class CanvasView:
             self._visual_lut_sync_fn()
 
         self._renderer.camera_moving = self.camera_moving and not self.is_capture
+        if self._frame_size.apply(self._moving_pixel_ratio()):
+            self._accum_pass.reset()
         scene = self._get_scene_fn(self._scene_id)
 
         # Plane gizmos are drawn in 3D only, after the scene and before the
