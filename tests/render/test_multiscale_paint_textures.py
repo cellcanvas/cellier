@@ -175,6 +175,38 @@ async def test_clear_resets_textures(visual_setup):
 
 
 @pytest.mark.asyncio
+async def test_painting_and_clearing_draw_the_scene(qtbot, tmp_path):
+    """Paint goes straight to the GPU, so no reslice asks for the frame."""
+    path = _make_zarr(tmp_path / "labels.ome.zarr")
+    controller = CellierController(gui="offscreen")
+    scene = controller.add_scene(
+        displayed_axes=("y", "x"),
+        coordinate_system=world_coordinate_system(spatial_axes("y", "x")),
+        name="paint_scene",
+        render_modes={"2d"},
+    )
+    visual_id = controller.add_labels_multiscale(
+        OMEZarrLabelDataStore.from_path(f"file://{path.resolve()}", name="t"), scene.id
+    ).id
+    controller.add_canvas(scene.id)
+    (view,) = controller._render_manager._canvases.values()
+    draws: list[None] = []
+    view.request_draw = lambda: draws.append(None)
+
+    def paint(row: int) -> int:
+        voxels = np.array([[row, 0]], dtype=np.int64)
+        return controller._patch_painted_tiles_2d(
+            visual_id, voxels, np.array([5.0], dtype=np.float32), (0, 1)
+        )
+
+    assert paint(row=0) == 1
+    assert len(draws) == 1
+    controller._clear_painted_tiles_2d(visual_id)
+    assert len(draws) == 2
+    controller.close()
+
+
+@pytest.mark.asyncio
 async def test_invalidating_painted_regions_with_nothing_loaded(visual_setup):
     """Nothing registered for the store yet: nothing is touched."""
     ctrl, _gfx_visual = visual_setup

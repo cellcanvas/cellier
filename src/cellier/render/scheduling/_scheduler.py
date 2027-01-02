@@ -126,9 +126,10 @@ class ChunkScheduler:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             # No event loop (a synchronous caller): apply the pass now so the
-            # registry and the draw follow; reads start once a loop runs and
-            # something pumps (the next pass, invalidation or retry).
-            self.core.process()
+            # registry and the draw follow.  The reads start once a loop runs
+            # and something pumps: the commit round of the frame asked for
+            # here, or the next pass, invalidation or retry.
+            self._draw_caches(self.core.process())
             return
         self._process_handle = loop.call_soon(self._process)
 

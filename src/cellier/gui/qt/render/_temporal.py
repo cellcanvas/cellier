@@ -89,7 +89,7 @@ class QtTemporalControls(QtRenderConfigPanel):
         """Say whether the image has settled, in words rather than a number."""
         count = self._frame_count() if self._frame_count is not None else None
         if count is None:
-            return "no canvas yet"
+            return "not accumulating"
         if count == 0:
             return "restarting"
         if count < _SETTLED_FRAMES:

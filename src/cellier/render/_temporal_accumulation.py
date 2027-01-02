@@ -9,11 +9,62 @@ When the content or the camera changes, the history is stale: call
 
 from __future__ import annotations
 
+import math
 from typing import ClassVar
 
 import wgpu
 from pygfx.renderers.wgpu.engine.effectpasses import EffectPass, FullQuadPass
 from pygfx.renderers.wgpu.engine.shared import get_shared
+
+#: How much of the accumulator's error may remain in a settled picture: 0.01
+#: means "within 1%".  Where ``frames="converged"`` stops, and where an
+#: on-demand canvas stops asking for frames.
+DEFAULT_RESIDUAL: float = 0.01
+
+
+def frames_to_settle(blend_weight: float, residual: float = DEFAULT_RESIDUAL) -> int:
+    """Frames the temporal accumulator needs to come within *residual* of settled.
+
+    The count comes from the accumulator's own dynamics instead of from
+    watching the pixels, because **measurement showed that watching the
+    pixels does not work**.  Three variants were built and discarded on an
+    isosurface scene with ambient occlusion enabled:
+
+    * *stop when consecutive frames match.*  With AO on, the kernel rotation
+      varies every frame, so the EMA reaches a steady state rather than a fixed
+      point: the frame-to-frame maximum difference plateaus at 3-17 code values
+      **forever** and the test can never pass.
+    * *stop when a high percentile of the difference is small.*  It passes
+      immediately -- the dither touches under 0.1% of channel values (measured
+      p99.9 = 1, mean = 0.003) -- so it hides exactly the noise the
+      accumulation is there to average away.
+    * *compare against the frame from half way back* instead of the previous
+      one.  Same outcome, because the problem is the statistic and not the
+      baseline: at blend weights 0.5, 0.2, 0.1 and 0.02 every variant stopped
+      after 2-4 draws, including the 0.02 case that needs hundreds.
+
+    The accumulator, though, converges geometrically: each frame leaves
+    ``(1 - blend_weight)`` of the error, so reaching *residual* takes
+    ``log(residual) / log(1 - blend_weight)`` frames.  That is exact, needs no
+    tolerance, and -- being a count rather than a measurement -- is identical
+    on every machine.
+
+    Parameters
+    ----------
+    blend_weight : float
+        The accumulator's steady-state weight, in ``(0, 1]``.
+    residual : float
+        Fraction of the initial error still allowed when stopping.
+
+    Returns
+    -------
+    int
+        Frames to draw, at least 1.
+    """
+    if blend_weight >= 1.0:
+        # Every frame replaces the history outright; there is nothing to settle.
+        return 1
+    return max(1, math.ceil(math.log(residual) / math.log1p(-blend_weight)))
 
 
 class _BlendPass(FullQuadPass):
@@ -111,6 +162,15 @@ class TemporalAccumulationPass(EffectPass):
         cannot see.
         """
         return self._frame_count
+
+    @property
+    def settled(self) -> bool:
+        """Whether more frames of the same content would not improve the image.
+
+        Always ``True`` while the pass is disabled: the one frame shown is
+        all there is.  See `frames_to_settle`.
+        """
+        return not self.enabled or self._frame_count >= frames_to_settle(self._alpha)
 
     @property
     def blend_weight(self) -> float:

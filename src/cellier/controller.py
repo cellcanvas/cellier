@@ -20,6 +20,7 @@ from typing import (
     Generator,
     Literal,
     NamedTuple,
+    get_args,
 )
 from uuid import UUID, uuid4
 
@@ -160,7 +161,7 @@ from cellier.logging import (
     _SOURCE_ID_LOGGER,
 )
 from cellier.render._capture import capture_scene
-from cellier.render._config import RenderManagerConfig
+from cellier.render._config import RenderManagerConfig, UpdateMode
 from cellier.render._float_blend import request_feature
 from cellier.render._render_planes import SLAB_OPS, SlabSettings
 from cellier.render._scene_config import VisualRenderConfig
@@ -1384,6 +1385,12 @@ class CellierController:
             lambda: self._render_manager.config.camera.settle_threshold_s,
             self._on_camera_transition,
         )
+        # Canvas resizes, one tracker per canvas.  Not the camera's: nothing
+        # the user would call a camera motion happened.
+        self._resize_driver = _InteractionDriver(
+            lambda: self._render_manager.config.camera.settle_threshold_s,
+            self._on_resize_transition,
+        )
         # Camera reslices detected inside a draw or a commit round, where
         # planning must not run: one task per scene on the loop, or, with no
         # loop, scenes resliced when the frame being drawn has rendered.
@@ -2271,8 +2278,8 @@ class CellierController:
         """Reslices still to come: interaction ends, queued and store-change ones.
 
         The stillness timers of dims scrubs, transform drags and camera
-        motions, camera reslices queued from a draw, and rate-capped
-        store-change reslices.
+        motions, canvas resizes, camera reslices queued from a draw, and
+        rate-capped store-change reslices.
         Quiescence helpers (``convenience.capture``, the test drains) await
         these before waiting on the loaders, or they would see an idle
         scheduler while a reslice is still to come.
@@ -2281,6 +2288,7 @@ class CellierController:
             *self._dims_driver.tasks(),
             *self._transform_interaction_driver.tasks(),
             *self._camera_driver.tasks(),
+            *self._resize_driver.tasks(),
             *(
                 task
                 for tasks in (
@@ -9114,6 +9122,8 @@ class CellierController:
                     pick_write=new_value,
                 )
             )
+            # Outlines and ambient occlusion are made from the pick ids.
+            self._request_draw_for_visual(visual_id)
 
         return _on_pick_write
 
@@ -11998,6 +12008,53 @@ class CellierController:
             raise ValueError(f"max_fps must be above 0; got {max_fps}.")
         self._render_manager.set_max_fps(float(max_fps))
 
+    def set_update_mode(self, update_mode: UpdateMode) -> None:
+        """Draw every canvas only when something changed, or all the time.
+
+        Parameters
+        ----------
+        update_mode : {"ondemand", "continuous"}
+            See ``RenderManagerConfig.update_mode``.  Stored as
+            ``render_config.update_mode``, so canvases made later use it
+            too.
+
+        Raises
+        ------
+        ValueError
+            If *update_mode* is neither of the two.
+        """
+        modes = get_args(UpdateMode)
+        if update_mode not in modes:
+            raise ValueError(
+                f"update_mode must be one of {list(modes)}; got {update_mode!r}."
+            )
+        self._render_manager.set_update_mode(update_mode)
+
+    def request_draw(self, scene_id: UUID | None = None) -> None:
+        """Ask the canvases of one scene, or every canvas, for a new frame.
+
+        Cellier asks by itself for every change made through it.  This is
+        for a change it cannot see, such as one made to a pygfx object
+        directly: with ``update_mode="ondemand"`` nothing else would draw
+        it.  Returns at once; requests made before the next frame give one
+        frame.  Temporal accumulation restarts, so the frame is not blended
+        with the picture from before the change.
+
+        Parameters
+        ----------
+        scene_id : UUID or None
+            The scene whose canvases redraw.  ``None`` (the default) redraws
+            every canvas.
+
+        Raises
+        ------
+        KeyError
+            If no scene has that id.
+        """
+        if scene_id is not None:
+            self.get_scene(scene_id)
+        self._render_manager.request_draw(scene_id)
+
     @property
     def render_manager(self) -> RenderManager:
         """The render manager owning the canvases and the GPU-side state."""
@@ -12015,10 +12072,11 @@ class CellierController:
 
         The single seam every render-config write goes through: it updates
         the model, pushes the change to the GPU by whichever route that
-        field needs, and emits a ``RenderConfigChangedEvent`` so subscribed
-        widgets follow along.  Which fields recompile a shader and which are
-        plain uniforms is a property of the field, recorded once in the
-        controller, so no caller has to know.
+        field needs, asks every canvas for a frame, and emits a
+        ``RenderConfigChangedEvent`` so subscribed widgets follow along.
+        Which fields recompile a shader and which are plain uniforms is a
+        property of the field, recorded once in the controller, so no caller
+        has to know.
 
         Parameters
         ----------
@@ -12052,6 +12110,7 @@ class CellierController:
         setattr(target, leaf, value)
 
         route.apply(self, getattr(target, leaf))
+        self.request_draw()
 
         resolved_source_id = source_id if source_id is not None else self._id
         _SOURCE_ID_LOGGER.debug(
@@ -12235,13 +12294,14 @@ class CellierController:
         self.update_render_config_field("temporal", "blend_weight", value)
 
     def reset_temporal_accumulation(self) -> None:
-        """Discard the accumulated history on every canvas.
+        """Discard the accumulated history on every canvas, and redraw.
 
         The next frame is shown raw and accumulation restarts from it.
         Cellier already does this on every camera and content change; this
         is for a caller who has changed something cellier cannot see.
         """
         self._render_manager.reset_temporal_accumulation()
+        self.request_draw()
 
     def apply_ambient_occlusion_config(self) -> None:
         """Push ``render_config.ambient_occlusion`` onto every canvas's occlusion pass.
@@ -12251,6 +12311,7 @@ class CellierController:
         recompiles; the rest are uniforms and do not.
         """
         self._render_manager.apply_ambient_occlusion_config()
+        self.request_draw()
 
     def apply_outline_config(self) -> None:
         """Push ``render_config.outline`` onto every canvas's outline pass.
@@ -12260,6 +12321,7 @@ class CellierController:
         palette do not.
         """
         self._render_manager.apply_outline_config()
+        self.request_draw()
 
     @property
     def camera_settle_threshold_s(self) -> float:
@@ -12276,7 +12338,13 @@ class CellierController:
         self._render_manager.config.camera.settle_threshold_s = value
 
     def _on_canvas_size_changed(self, event: CanvasSizeChangedEvent) -> None:
-        """Update Canvas.size in the model when the backend reports a resize."""
+        """Write a canvas's new size to its model, and plan for it once it stays.
+
+        The size sets the detail level, and in a 2D view how much of the world
+        is in view, so what was loaded for the old size does not fit the new
+        one.  The new plan waits until the size has been still for the time a
+        camera motion waits, ``camera_settle_threshold_s``.
+        """
         scene_id = self._canvas_to_scene.get(event.canvas_id)
         if scene_id is None:
             return
@@ -12284,6 +12352,19 @@ class CellierController:
         if canvas_model is None:
             return
         canvas_model.size = (event.width, event.height)
+        # Also for a size equal to the model's: that one may be the size asked
+        # for when the canvas was made, and not the one last planned for.
+        self._resize_driver.tick(event.canvas_id, event.canvas_id, interactive=True)
+        self._resize_driver.settle_without_loop(event.canvas_id)
+
+    def _on_resize_transition(self, canvas_id: UUID, transition: Transition) -> None:
+        """Plan the scene for its canvases' sizes once a resize has ended."""
+        if transition.phase == "start":
+            return
+        scene_id = self._canvas_to_scene.get(canvas_id)
+        # A camera in motion plans the scene when it stops.
+        if scene_id is not None and not self._scene_camera_moving(scene_id):
+            self._camera_reslice(scene_id, queue=self._drawing())
 
     def _on_camera_changed(self, event: CameraChangedEvent) -> None:
         """Bus handler: a canvas reported that its camera changed.
@@ -12532,8 +12613,9 @@ class CellierController:
             self._camera_reslice(self._canvas_to_scene[canvas_id], queue=queue)
 
     def _forget_camera_interaction(self, canvas_id: UUID) -> None:
-        """Drop *canvas_id*'s motion state; no event, and its timer is cancelled."""
+        """Drop *canvas_id*'s motion and resize state; no event, timers cancelled."""
         self._camera_driver.drop(canvas_id)
+        self._resize_driver.drop(canvas_id)
 
     def _forget_scene_camera_reslices(self, scene_id: UUID) -> None:
         """Drop what is queued or waiting for *scene_id*'s cameras to stop."""
@@ -14580,7 +14662,13 @@ class CellierController:
         gfx_visual = scene_manager.get_visual(visual_id)
         if not hasattr(gfx_visual, "patch_paint_texture"):
             return 0
-        return gfx_visual.patch_paint_texture(voxel_indices, values, displayed_axes)
+        n_patched = gfx_visual.patch_paint_texture(
+            voxel_indices, values, displayed_axes
+        )
+        if n_patched:
+            # Paint goes straight to the GPU: no reslice follows to ask.
+            self._request_draw_for_visual(visual_id)
+        return n_patched
 
     def _clear_painted_tiles_2d(self, visual_id: UUID) -> None:
         """Clear the GPU paint textures for *visual_id*.
@@ -14594,6 +14682,7 @@ class CellierController:
         if not hasattr(gfx_visual, "clear_paint_textures"):
             return
         gfx_visual.clear_paint_textures()
+        self._request_draw_for_visual(visual_id)
 
     def on_appearance_changed(
         self,
@@ -14889,10 +14978,7 @@ class CellierController:
         which is what these need: they all change the image, and a frame
         averaged with the previous content would show the change fading in.
         """
-        for canvas_id in self.get_canvas_ids(scene_id):
-            canvas_view = self._render_manager._canvases.get(canvas_id)
-            if canvas_view is not None:
-                canvas_view.request_draw()
+        self._render_manager.request_draw(scene_id)
 
     def on_scene_added(
         self,
@@ -15073,6 +15159,7 @@ class CellierController:
         for session in list(self._plane_gizmos.values()):
             session.close()
         self._camera_driver.close()
+        self._resize_driver.close()
         self._cancel_queued_camera_reslices()
         self._replan_on_camera_end.clear()
         self._dims_driver.close()

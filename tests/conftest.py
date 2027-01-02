@@ -186,11 +186,11 @@ def _close_cellier_objects(monkeypatch):
     * A render canvas is a parentless widget owned by the GUI backend, so a
       test that simply drops its controller leaks the canvas, its
       ``WgpuRenderer``, and the whole graph they reach.  Left alone the leak is
-      cumulative: every canvas any earlier test built stays live and keeps
-      drawing (they are created ``update_mode="continuous"``), so a full run
-      ends holding ~100 of them.  That both starves the later tests
-      (``tests/render`` slows to a crawl on CI) and leaves torn-down widgets
-      for the Qt event loop to trip over (the Windows access violation).
+      cumulative: every canvas any earlier test built stays live and draws
+      whenever something asks it to, so a full run ends holding ~100 of them.
+      That both starves the later tests (``tests/render`` slows to a crawl on
+      CI) and leaves torn-down widgets for the Qt event loop to trip over (the
+      Windows access violation).
     * An ``ipywidgets.Widget`` -- which every anywidget control is -- registers
       itself in a **process-global** table at construction, and only
       ``Widget.close()`` removes it.  Unclosed, a full run ends holding several
